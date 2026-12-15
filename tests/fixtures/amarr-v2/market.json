@@ -1,0 +1,247 @@
+{
+  "Fullerene Intercalated Graphite": {
+    "outstanding": 0,
+    "best_bid": "12750",
+    "external_sell_volume": 227400,
+    "asks": [
+      [
+        "15710",
+        15985
+      ]
+    ],
+    "history": {
+      "recent": "15725",
+      "long": "15720",
+      "volume": 28499,
+      "mad": "1320"
+    }
+  },
+  "Fulleroferrocene": {
+    "outstanding": 0,
+    "best_bid": "1245",
+    "external_sell_volume": 392994,
+    "asks": [
+      [
+        "1597",
+        3896
+      ]
+    ],
+    "history": {
+      "recent": "1448",
+      "long": "1580",
+      "volume": 216799,
+      "mad": "287"
+    }
+  },
+  "PPD Fullerene Fibers": {
+    "outstanding": 0,
+    "best_bid": "11000",
+    "external_sell_volume": 188870,
+    "asks": [
+      [
+        "13770",
+        6000
+      ]
+    ],
+    "history": {
+      "recent": "13820",
+      "long": "14700",
+      "volume": 13638,
+      "mad": "1230"
+    }
+  },
+  "Construction Blocks": {
+    "outstanding": 0,
+    "best_bid": "8511",
+    "external_sell_volume": 257231,
+    "asks": [
+      [
+        "9677",
+        89
+      ],
+      [
+        "9678",
+        122
+      ],
+      [
+        "9680",
+        10315
+      ]
+    ],
+    "history": {
+      "recent": "9200",
+      "long": "9085",
+      "volume": 531769,
+      "mad": "110"
+    }
+  },
+  "Consumer Electronics": {
+    "outstanding": 5770,
+    "best_bid": "10570",
+    "external_sell_volume": 261429,
+    "asks": [
+      [
+        "11430",
+        1985
+      ],
+      [
+        "11440",
+        12865
+      ]
+    ],
+    "history": {
+      "recent": "11420",
+      "long": "10645",
+      "volume": 302052,
+      "mad": "550"
+    }
+  },
+  "Coolant": {
+    "outstanding": 0,
+    "best_bid": "9512",
+    "external_sell_volume": 703973,
+    "asks": [
+      [
+        "11150",
+        17423
+      ]
+    ],
+    "history": {
+      "recent": "10420",
+      "long": "10410",
+      "volume": 1105450,
+      "mad": "320"
+    }
+  },
+  "Miniature Electronics": {
+    "outstanding": 0,
+    "best_bid": "11670",
+    "external_sell_volume": 204074,
+    "asks": [
+      [
+        "12230",
+        513
+      ],
+      [
+        "12240",
+        1165
+      ],
+      [
+        "12250",
+        14967
+      ]
+    ],
+    "history": {
+      "recent": "11840",
+      "long": "11805",
+      "volume": 355936,
+      "mad": "80"
+    }
+  },
+  "Rocket Fuel": {
+    "outstanding": 0,
+    "best_bid": "11310",
+    "external_sell_volume": 809484,
+    "asks": [
+      [
+        "11770",
+        135608
+      ]
+    ],
+    "history": {
+      "recent": "11500",
+      "long": "11615",
+      "volume": 474156,
+      "mad": "385"
+    }
+  },
+  "Superconductors": {
+    "outstanding": 0,
+    "best_bid": "10060",
+    "external_sell_volume": 115958,
+    "asks": [
+      [
+        "11490",
+        12755
+      ]
+    ],
+    "history": {
+      "recent": "10450",
+      "long": "10200",
+      "volume": 397172,
+      "mad": "525"
+    }
+  },
+  "Supertensile Plastics": {
+    "outstanding": 3740,
+    "best_bid": "13310",
+    "external_sell_volume": 404575,
+    "asks": [
+      [
+        "14300",
+        7875
+      ]
+    ],
+    "history": {
+      "recent": "15000",
+      "long": "13835",
+      "volume": 341673,
+      "mad": "1035"
+    }
+  },
+  "Synthetic Oil": {
+    "outstanding": 0,
+    "best_bid": "6501",
+    "external_sell_volume": 216734,
+    "asks": [
+      [
+        "7700",
+        9745
+      ]
+    ],
+    "history": {
+      "recent": "7300",
+      "long": "6822",
+      "volume": 402248,
+      "mad": "231"
+    }
+  },
+  "Transmitter": {
+    "outstanding": 0,
+    "best_bid": "10320",
+    "external_sell_volume": 199912,
+    "asks": [
+      [
+        "12200",
+        12634
+      ]
+    ],
+    "history": {
+      "recent": "11880",
+      "long": "11325",
+      "volume": 650960,
+      "mad": "415"
+    }
+  },
+  "Viral Agent": {
+    "outstanding": 3740,
+    "best_bid": "12620",
+    "external_sell_volume": 509314,
+    "asks": [
+      [
+        "13700",
+        3246
+      ],
+      [
+        "13780",
+        40808
+      ]
+    ],
+    "history": {
+      "recent": "13750",
+      "long": "12720",
+      "volume": 373529,
+      "mad": "855"
+    }
+  }
+}

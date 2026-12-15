@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+assets.json
+assets.jsonl
+assets.csv
+
+.env
+
+# Local asset export and enrichment results
+/enriched-assets.json
+/enriched-assets.csv
+
+.tox/

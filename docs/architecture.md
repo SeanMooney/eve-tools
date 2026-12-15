@@ -1,0 +1,69 @@
+# Architecture and implementation
+
+eve-tools runs on demand as a Python 3.11+ CLI with standard-library runtime dependencies. [pyproject.toml](../pyproject.toml) registers `eve_tools.cli.main` as the entry point.
+
+```mermaid
+flowchart LR
+	CLI["CLI handlers"] --> Auth["Character selection and SSO"]
+	CLI --> Assets["Assets and enrichment"]
+	CLI --> Market["Market data and order ownership"]
+	CLI --> Pricing["Pricing and order checks"]
+	CLI --> Reports["Import and analysis output"]
+	Assets --> ESI["ESI HTTP transport"]
+	Market --> ESI
+	Market --> Cache["SQLite market cache"]
+	Market --> Pricing
+	CLI --> History["SQLite recommendations and observations"]
+```
+
+## Module boundaries
+
+| Area | Modules |
+|---|---|
+| CLI | [cli.py](../src/eve_tools/cli.py) builds the parser and dispatches to handlers. |
+| Authentication | [auth.py](../src/eve_tools/auth.py) handles PKCE and token exchange. [config.py](../src/eve_tools/config.py) resolves directories and stores character logins. |
+| Assets | [assets.py](../src/eve_tools/assets.py) reads asset pages. [enrich.py](../src/eve_tools/enrich.py) resolves names, locations, and price context. [migrations.py](../src/eve_tools/migrations.py) upgrades saved exports. |
+| Transport and caching | [http.py](../src/eve_tools/http.py) handles HTTP and JSON. [market.py](../src/eve_tools/multisell/market.py) adds market request keys, expiry, revalidation, and pagination. |
+| New listings | [command.py](../src/eve_tools/multisell/command.py) assembles market inputs and writes the result. [pricing.py](../src/eve_tools/multisell/pricing.py) selects v2 price candidates. |
+| Orders and refresh | [orders.py](../src/eve_tools/multisell/orders.py) lists and evaluates active orders. [refresh.py](../src/eve_tools/multisell/refresh.py) selects resources to revalidate. |
+| Ownership and tracking | [tracking.py](../src/eve_tools/multisell/tracking.py) resolves personal and corporate ownership, records runs, and reconciles order and wallet observations. |
+
+The market handlers still live in the `multisell` package. `command.py` contains shared settings, freight, order normalization, and output helpers. The numerical pricing functions take prepared data and can run without ESI or the CLI.
+
+## Authentication and ownership
+
+The browser login uses a loopback callback, PKCE verifier, and state check. The token registry stores logins by character with an explicit default. It also reads the previous single-character file. A lock serializes token updates and refreshes. The registry replaces the token file atomically.
+
+`Ownership` reads each selected character's orders and one feed per selected corporation. If it receives an authorization error for a shared corporation, it can try another selected member. The sell workflow matches known orders by ID before excluding them from public competition. On incomplete ownership, it warns and uses the public book. Existing-order checks withhold sell advice when required ownership data is incomplete.
+
+## New listings and existing orders
+
+For a new listing, `market sell` groups inventory by type, reads station order books and regional history, and values alternatives after fees and freight. The v2 pricing functions generate candidates, apply price limits, and estimate clearance. The handler then decides which rows qualify for import. It records pricing results separately from whether the import was written.
+
+The calculation uses `Decimal`. Market responses normalize decimal prices consistently on cache reads and network fetches. Reports can carry exact decimal strings. A saved snapshot preserves the market inputs, configuration, and valuation time. Replay checks schema and strategy versions before using those inputs.
+
+For an existing order, `market order check` matches the authenticated order to the public station book. The queue includes cheaper asks and equal-priced asks with earlier or uncertain priority. A reprice queues behind existing asks at the same price. Issuance time and duration determine expiry. Repricing uses the shared v2 price limits and an estimated modification fee. Keeping an order treats the original broker fee as already spent. The check compares net proceeds and clearance against the target and expiry.
+
+Freshness checks follow the data each order uses. An expired local book or history can block that order. Stale Jita data can remove the Jita sale and buyback estimates while fresh local data still supports a Keep recommendation. If the shared ownership feed expires, the checker attempts a refresh before it advises on the orders.
+
+## Storage and freshness
+
+| Store | Data and lifecycle |
+|---|---|
+| `tokens.json` | Saved grants and default character. The configuration directory holds the registry under owner-only file permissions. |
+| `metadata-cache.json` | Asset enrichment metadata with per-entry lifetimes. Private lookups use character-specific keys. |
+| `esi.sqlite3` | Market responses keyed by endpoint, parameters, API compatibility date, and credential partition. |
+| `history.sqlite3` | Runs, recommendations, order and wallet observations, and attributions. History cleanup uses a rolling 90-day cutoff and runs separately from cache eviction. |
+| User-saved snapshots and reports | Replay inputs and analysis. Saved files may contain private order data. |
+
+The market cache reuses a complete response until expiry and sends validators on revalidation. If an expired entry receives a `304 Not Modified` without a usable expiry, the tool retries once without the validator. A forced request can retain the original expiry if ESI returns an unchanged response with no new expiry while the entry is still fresh.
+
+The sell handler rechecks the expiry of required inputs immediately before writing an import to stdout or replacing a named import file. If the check fails, the history entry records that the import was withheld.
+
+A short-lived refresh lease coordinates writers. Before publishing a paginated response, the cache checks page counts, generation timestamps, and duplicate order IDs. The earliest page expiry governs the full response. See [ESI caching guidance](https://developers.eveonline.com/docs/services/esi/best-practices/) for the protocol details.
+
+## Sales observations
+
+Live sell runs and manual sync can collect active orders, order history, and wallet transactions. Transaction identities prevent the same fill from being counted twice. The tracker distinguishes direct from inferred links to a recommendation. For each wallet sale, it checks the observed order version in effect at the sale time for a matching price and known duration. It leaves ambiguous observations unassigned. An order can disappear without a sale, so disappearance alone does not count as a fill.
+
+See the [market model](market-model.md) for the reasoning behind pricing and [CLI design](design.md) for the command contracts.
