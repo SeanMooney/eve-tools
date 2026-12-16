@@ -65,10 +65,10 @@ class Market:
             with self.db:
                 self.db.execute("DELETE FROM generations WHERE expires < ?", (clock() - 7 * 86400,))
 
-    def _fetch(self, url, headers):
+    def _fetch(self, url, headers, **options):
         for attempt in range(3):
             try:
-                payload, response = self.request(url, headers=headers, exact_prices=True, timeout=15)
+                payload, response = self.request(url, headers=headers, exact_prices=True, timeout=15, **options)
                 return payload, response, False
             except EveHTTPError as exc:
                 if exc.status == 304:
@@ -88,9 +88,19 @@ class Market:
                     raise
                 time.sleep(seconds)
 
-    def get(self, route, *, params=None, paginated=False, partition=None, token=None, static=False, force=False):
+    def route_distance(self, origin, destination):
+        route = f"/route/{origin}/{destination}"
+        options = {"preference": "Shorter", "security_penalty": 50}
+        result = self.get(route, params=options, static=True, route_post=True)
+        systems = result.get("route") if isinstance(result, dict) else result
+        if not isinstance(systems, list) or not systems or systems[0] != origin or systems[-1] != destination:
+            raise EveToolsError("Could not verify the endpoints of the ESI route")
+        return len(systems) - 1
+
+    def get(self, route, *, params=None, paginated=False, partition=None, token=None, static=False, force=False,
+            route_post=False):
         params = dict(params or {})
-        key = market_key(route, params, partition)
+        key = market_key(route, params, "route_post" if route_post else partition)
         holder = uuid4().hex
         for attempt in range(11):
             with self.db:
@@ -121,7 +131,13 @@ class Market:
                     headers["If-None-Match"] = prior["etag"]
                 query = {**params, "page": number} if paginated else params
                 url = ROOT + route + ("?" + urlencode(query) if query else "")
-                payload, response, unchanged = self._fetch(url, headers)
+                options = {}
+                if route_post:
+                    url = ROOT.removesuffix("/latest") + route
+                    headers["Content-Type"] = "application/json"
+                    options = {"method": "POST", "data": json.dumps(params).encode()}
+                    headers.pop("If-None-Match", None)
+                payload, response, unchanged = self._fetch(url, headers, **options)
                 if unchanged and not prior:
                     raise EveToolsError(f"ESI returned 304 without a cached page for {route}")
                 now = int(self.clock())
@@ -133,7 +149,7 @@ class Market:
                     # The cache entry already expired. Ask for the full body once if
                     # the conditional response did not establish a new expiry.
                     headers.pop("If-None-Match", None)
-                    payload, response, unchanged = self._fetch(url, headers)
+                    payload, response, unchanged = self._fetch(url, headers, **options)
                     expiry = timestamp(response.get("Expires"))
                     now = int(self.clock())
                     if unchanged:
@@ -177,7 +193,7 @@ class Market:
             result = bodies[0]
         else:
             result = [row for body in bodies for row in body]
-        if isinstance(result, list) and result and "order_id" in result[0]:
+        if isinstance(result, list) and result and isinstance(result[0], dict) and "order_id" in result[0]:
             orders = {}
             for row in result:
                 prior = orders.setdefault(row["order_id"], row)

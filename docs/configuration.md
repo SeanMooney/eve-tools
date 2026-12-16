@@ -49,27 +49,33 @@ Put these keys directly under `[multisell]`. Fee rates and shares are fractions,
 
 | Setting | Default | What it affects |
 |---|---:|---|
-| `horizon_days` | 7 | Turnover target and recent history window for new listings. |
+| `horizon_days` | 7 | Turnover target for new listings. |
+| `recent_days` | 7 | Calendar days for recent price and volume, independent of the clearance target. Set at least three. |
 | `history_days` | 30 | Longer window for historical price variability and anomaly checks. |
 | `demand_share` | 0.25 | Share of regional volume used for the balanced clearance estimate. The supported range is 0.10 to 0.50. |
-| `sales_tax` | 0.021 | Estimated sales tax for the selling hub. |
-| `broker_fee` | 0.009 | Estimated new-listing broker rate and base rate for order modifications. |
-| `jita_sales_tax` | 0.021 | Estimated sales tax for an immediate sale in Jita. |
+| `sales_tax` | 0.075 | Estimated sales tax for the selling hub. |
+| `broker_fee` | 0.03 | Estimated new-listing broker rate and base rate for order modifications. |
+| `jita_sales_tax` | 0.075 | Optional dedicated sales tax for comparison sales in Jita. This overrides the Jita station rate for those comparisons. |
 | `buyback_rate` | 0.90 | Estimated corporation buyback as a fraction of the highest eligible Jita bid. |
 | `undervalue_threshold` | 0.10 | Discount allowed below the lower of the recent median and the local depth anchor. |
 | `min_margin` | 0 | Required return on any unit cost supplied in a floor file. |
+| `allow_slow_sale` | true | Export protected prices above the clearance target with a warning. Set false or use `--withhold-slow` to omit them. |
 | `allow_partial` | false | Allow eligible import rows when other rows fail pricing. |
 | `allow_optimistic` | false | Allow the separately labelled optimistic demand fallback for new listings. |
 | `order_target_days` | Pricing horizon | Clearance target for checking existing orders, independent of actual expiry. |
 | `relist_minimum_gain_pct` | 2 | Net gain a reprice must exceed when pursuing higher proceeds alone. |
-| `relist_discount` | Unset | Effective discount for order modifications. The check assumes zero if unset and warns. |
+| `relist_discount` | Unset | Effective discount for order modifications. The check uses the 50% base discount if unset and reports the assumption. |
 | `wallet_divisions` | 1 through 7 | Corporation wallet divisions checked during sales tracking, subject to access. |
 
-Set the rates that apply to the seller. To override settings for one run, use `market sell --sales-tax 0.021 --broker-fee 0.009 --horizon 7` and `market order check --target-days 5 --min-relist-gain 2 --relist-discount 0.60`.
+With your trading character, read sales tax and broker fee in the sell order window at the station. For the relist discount, start at 50% and add six percentage points per trained level of Advanced Broker Relations. For example, level IV gives 74%, so put `relist_discount = 0.74` under `[multisell]`. [CCP’s Advanced Broker Relations update](https://www.eveonline.com/news/view/the-grand-heist-now-live).
+
+Use the effective rates shown in EVE. The default assumes an unskilled seller at an NPC station. Set a station rate under `[multisell.fees_by_hub.amarr]` or the table for another supported hub. A station rate overrides the corresponding shared rate. A CLI fee option overrides the seller's rate for that run. Use `market order check --target-days 5 --min-relist-gain 2 --relist-discount 0.60` to adjust the timing and modification assumptions for one check.
+
+To set the balanced share by hub, put entries such as `amarr = 0.20` under `[multisell.demand_share_by_hub]`. Use numeric type IDs as keys under `[multisell.demand_share_by_item]` to override the hub share for specific items. A one-run `market sell --demand-share` takes precedence. The estimates use the same seven-day history by default. Change it with `--recent-days`.
 
 ### Guardrails and importer assumptions
 
-All five price guards default to enabled. Set a guard to `false` to disable it. The bid-crossing check remains active.
+All five price guards default to enabled. Set a guard to `false` to disable it. The bid-crossing check and explicit net or cost-plus limits remain active.
 
 ```toml
 [multisell.guardrails]
@@ -82,14 +88,18 @@ undervaluation = true
 [multisell.arbitrage]
 reference_hub = "jita"
 allowable_profit_pct = 3.5
-importer_sales_tax = 0.021
-importer_broker_fee = 0.009
+importer_sales_tax = 0.075
+importer_broker_fee = 0.03
+importer_horizon_days = 7
+importer_min_profit_isk = 10000000
 fast_pressure = 0.02
 slow_pressure = 0.25
 minimum_importer_margin = 0
 ```
 
 `allowable_profit_pct` describes the maximum modeled importer return at low stock pressure. The allowance tapers between `fast_pressure` and `slow_pressure`. `minimum_importer_margin` is a fraction. The importer's fees are separate from yours. Optional keys include `importer_acquisition_fee_rate` and `max_reference_premium`, both fractions. The latter adds an upper limit relative to the reference acquisition price.
+
+A smaller importer lot must meet the percentage return and earn at least `importer_min_profit_isk` in total after acquisition, freight, and selling fees. It must also clear within `importer_horizon_days`, which sets the demand window for stock pressure.
 
 To disable the importer ceiling, set `arbitrage = false` under `[multisell.guardrails]`. Legacy `advisory` and `off` mode values are rejected. `market sell --arbitrage-mode hard` re-enables it for one run.
 
@@ -110,7 +120,7 @@ The default charges 52 million ISK per 62,500 m³ DST trip. A seller hauling to 
 
 ### Supply your own prices or orders
 
-Set `floor_file` under `[multisell]` or pass `market sell --floor-file PATH`. Key the JSON object by exact item name or type ID. Enter amounts in ISK per unit. A bare amount is an explicit net floor. An object can contain `net_floor`, `unit_cost` and a quoted `buyback_net`. Use strings to preserve exact decimals.
+Set `floor_file` under `[multisell]` or pass `--floor-file PATH` to `market sell` or `market order check`. Key the JSON object by exact item name or type ID. Enter amounts in ISK per unit. A bare amount is an explicit net floor. An object can contain `net_floor`, `unit_cost` and a quoted `buyback_net`. Use strings to preserve exact decimals.
 
 ```json
 {

@@ -52,8 +52,8 @@ class MarketOrderTests(unittest.TestCase):
         reprice = advice([offer(2, 120, 200)])
         self.assertEqual(reprice["action"], "RELIST")
         self.assertGreater(reprice["recommendation"]["gain_pct"], 2)
-        self.assertEqual(reprice["recommendation"]["relist_fee"], D(108))
-        self.assertEqual(repricing_fee(D(100), D(120), 100, {**DEFAULTS, "relist_discount": D(".6")}), D(100))
+        self.assertEqual(reprice["recommendation"]["relist_fee"], D(195))
+        self.assertEqual(repricing_fee(D(100), D(120), 10, {**DEFAULTS, "relist_discount": D(".6")}), D(100))
         same_gain = advice([offer(2, 120, 200)],
                            relist_minimum_gain_pct=reprice["recommendation"]["gain_pct"])
         self.assertEqual(same_gain["action"], "KEEP")
@@ -141,7 +141,7 @@ class MarketOrderTests(unittest.TestCase):
         self.assertEqual(buyback["recommendation"]["freight"], 0)
         sale = advice(local, jita, default_hauling_cost=D(100))
         self.assertEqual(sale["action"], "CANCEL_JITA")
-        self.assertEqual(sale["recommendation"]["net"], D("15564"))
+        self.assertEqual(sale["recommendation"]["net"], D("14700"))
         self.assertEqual(sale["recommendation"]["freight_trips"], 1)
         thin = advice(local, [offer(3, 160, 99, station=JITA, buy=True)], default_hauling_cost=D(100))
         self.assertEqual(thin["action"], "CANCEL_BUYBACK")
@@ -186,3 +186,18 @@ class MarketOrderTests(unittest.TestCase):
             self.assertIn("Queue and estimated net proceeds", diagnostics.getvalue())
             self.assertNotIn("Orders to look at", diagnostics.getvalue())
             self.assertIn("Glossary", diagnostics.getvalue())
+            self.assertIn("RELIST_DISCOUNT_DEFAULT using the 50% base discount", diagnostics.getvalue())
+            self.assertIn("amarr uses sales tax 7.50%, broker fee 3.00%", diagnostics.getvalue())
+
+            output.seek(0)
+            output.truncate()
+            diagnostics.seek(0)
+            diagnostics.truncate()
+            owner.return_value.get.side_effect = [[order], []]
+            args = _parser().parse_args(["market", "order", "check", "--format", "json", "--sales-tax", ".04",
+                                         "--broker-fee", ".02", "--relist-discount", ".74"])
+            self.assertEqual(run(args), 0)
+            self.assertEqual(json.loads(output.getvalue())["orders"][0]["fees"],
+                             {"sales_tax": "0.04", "broker_fee": "0.02"})
+            self.assertNotIn("RELIST_DISCOUNT_DEFAULT", diagnostics.getvalue())
+            self.assertNotIn("NPC_FEE_DEFAULTS", diagnostics.getvalue())
