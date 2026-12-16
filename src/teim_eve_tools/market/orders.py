@@ -10,10 +10,11 @@ from pathlib import Path
 from ..errors import EveToolsError
 from ..paths import cache_dir
 from .data import HUBS, Market, database, market_key
-from .pricing import executable
+from .execution import liquidation, market_bids, order_market_quantity, resolve_bid_ranges
+from .pricing import BASE_RELIST_DISCOUNT, clearance, demand_scenarios, repricing_fee
 from .sell import (
-    bids, display, dst_trips, evaluate_items, fetch_orders, item_volume, json_text, net_lift_pct,
-    route_hauling_cost,
+    asks, bids, demand_for, display, dst_trips, evaluate_items, fees_for, fetch_orders, item_floor, item_volume,
+    jita_tax_for, json_text, net_lift_pct, read_floors, route_hauling_cost,
     settings_for, table_text, visible, write_output,
 )
 from .tracking import Ownership, epoch
@@ -42,6 +43,8 @@ def add_parser(commands):
             parser.add_argument("--relist-discount", type=D, help="effective relist discount as a fraction")
             parser.add_argument("--sales-tax", type=D)
             parser.add_argument("--broker-fee", type=D)
+            parser.add_argument("--floor-file", type=Path)
+            parser.add_argument("--min-margin", type=D)
 
 
 def active_orders(ownership):
@@ -70,30 +73,6 @@ def order_details(order, info, now):
                 expires=expires, remaining_days=max(D(0), D(expires - now) / 86400))
 
 
-def order_market_quantity(book, price, *, exclude_id, issued_at=None):
-    ahead = newer = 0
-    for offer in book:
-        if offer["order_id"] == exclude_id or offer.get("is_buy_order", False):
-            continue
-        ask = D(offer["price"])
-        if ask > price:
-            continue
-        is_newer = issued_at is not None and offer.get("issued") and epoch(offer["issued"]) > issued_at
-        if ask == price and is_newer:
-            continue
-        ahead += offer["volume_remain"]
-        if is_newer:
-            newer += offer["volume_remain"]
-    return ahead, newer
-
-
-def repricing_fee(old, new, quantity, settings):
-    rate = settings["broker_fee"]
-    discount = settings["relist_discount"] or D(0)
-    fee = quantity * rate * (max(D(0), new - old) + (1 - discount) * new)
-    return max(D(100), fee)
-
-
 def evaluate_order(order, row, item, owned_ids, settings, *, fresh_ownership=True):
     hub = row["hub"]
     if row["side"] == "buy":
@@ -105,33 +84,47 @@ def evaluate_order(order, row, item, owned_ids, settings, *, fresh_ownership=Tru
     if not fresh_ownership:
         return dict(row, action="REVIEW", reason="ORDER_ACCESS_INCOMPLETE")
 
+    rates, fee_sources = fees_for(settings, hub)
+    alternative_tax = rates["sales_tax"] if hub == "jita" else jita_tax_for(settings)
+    share, _ = demand_for(settings, hub, row["type_id"])
+    settings = settings | rates | {"demand_share": share}
+    explicit, floor_source, floor_quote = item_floor(settings.get("order_floors"), row["type_id"], row["item"],
+                                           settings["min_margin"])
+    quantity, price, deadline = row["quantity"], row["price"], row["remaining_days"]
+    keep_unit_net = price * (1 - rates["sales_tax"])
+    keep_net = keep_unit_net * quantity
+    row.update(fees=rates, fee_sources=fee_sources, explicit_net_floor=explicit, explicit_floor_source=floor_source,
+               keep_unit_net=keep_unit_net,
+               keep_below_explicit_floor=explicit is not None and keep_unit_net < explicit)
     station = row["location_id"]
     local = visible(item["books"][hub], station, set())
     current = next((offer for offer in local if offer["order_id"] == row["order_id"]), None)
     if current is None or D(current["price"]) != row["price"] or current["volume_remain"] != row["quantity"]:
         return dict(row, action="REVIEW", reason="ORDER_BOOK_CHANGED")
 
-    # Use v2 price limits with this order's existing stock treated as the proposed lot.
-    # Economic comparisons below account for a modification fee instead of a new-order fee.
-    public_item = dict(item, books={place: [offer for offer in book if offer["order_id"] not in owned_ids]
-                                   for place, book in item["books"].items()})
-    policy = dict(settings, hub=hub, guardrails=settings["guardrails"] | {"economic_floor": False})
-    pricing, = evaluate_items([public_item], {}, policy, item["valued"])
+    target_days = settings["order_target_days"] or D(settings["horizon"])
+    other_owned = [offer for offer in local if offer["order_id"] in owned_ids and offer["order_id"] != row["order_id"]]
+    public_item = dict(item, relist_from=row["price"], existing_levels=asks(other_owned),
+                       books={place: [offer for offer in book if offer["order_id"] not in owned_ids]
+                              for place, book in item["books"].items()})
+    policy = dict(settings, hub=hub, horizon=target_days, guardrails=settings["guardrails"] | {"economic_floor": False})
+    pricing, = evaluate_items([public_item], {}, policy, item["valued"], floors=settings.get("order_floors"))
     history = pricing.get("history")
     if not history or not history["volume"] or history["recent_count"] < 3 or history["long_count"] < 7:
         return dict(row, action="REVIEW", reason="INSUFFICIENT_MARKET_HISTORY")
 
-    quantity, price, deadline = row["quantity"], row["price"], row["remaining_days"]
     issued = epoch(order["issued"])
-    demand = D(history["volume"]) * settings["demand_share"] / settings["horizon"]
+    scenarios = demand_scenarios(history, settings)
+    demand = scenarios["balanced"]
     ahead, newer = order_market_quantity(local, price, exclude_id=row["order_id"], issued_at=issued)
     keep_days = (quantity + ahead) / demand
     expiry_risk = keep_days > deadline
-    target_days = settings["order_target_days"] or D(settings["horizon"])
     target_missed = keep_days > target_days
     newer_caused_risk = expiry_risk and newer > 0 and (quantity + ahead - newer) / demand <= deadline
-    keep_net = price * quantity * (1 - settings["sales_tax"])
-    row.update(keep_days=keep_days, ahead=ahead, newer_ahead=newer, expiry_risk=expiry_risk,
+    row.update(keep_days=keep_days, clearance=clearance(quantity + ahead, scenarios),
+               demand_evidence=pricing["demand_evidence"],
+               share_needed_for_target=keep_days * share / target_days, ownership_verified=True,
+               ahead=ahead, newer_ahead=newer, expiry_risk=expiry_risk,
                target_days=target_days, target_missed=target_missed,
                newer_caused_expiry_risk=newer_caused_risk, keep_net=keep_net, daily_demand=demand,
                original_duration=order["duration"], days_without_newer=(quantity + ahead - newer) / demand)
@@ -157,43 +150,59 @@ def evaluate_order(order, row, item, owned_ids, settings, *, fresh_ownership=Tru
                 continue
             fee = repricing_fee(price, candidate, quantity, settings)
             net = candidate * quantity * (1 - settings["sales_tax"]) - fee
+            if explicit is not None and net < explicit * quantity:
+                rejected["EXPLICIT_NET_FLOOR"] += 1
+                continue
             gain = net_lift_pct(net, keep_net)
             meets_target = target_missed and days <= target_days
             if net > 0 and (gain > settings["relist_minimum_gain_pct"] or newer_caused_risk or meets_target):
                 reason = "NEWER_ORDERS_THREATEN_EXPIRY" if newer_caused_risk else (
                     "CLEARANCE_TARGET" if meets_target else "NET_GAIN_ABOVE_THRESHOLD")
                 choices.append(dict(action="RELIST", reason=reason, price=candidate, days=days, net=net,
-                                    gain_pct=gain, relist_fee=fee))
+                                    gain_pct=gain, relist_fee=fee, clearance=clearance(quantity + candidate_ahead, scenarios)))
             else:
                 rejected["NO_NET_PROCEEDS" if net <= 0 else "NO_GAIN_OR_TIMING_TRIGGER"] += 1
 
-    jita = bids(visible(item["books"].get("jita", []), HUBS["jita"][1], owned_ids))
-    if jita:
-        buyback = jita[0][0] * settings["buyback_rate"] * quantity
+    jita, unresolved = market_bids(item, "jita", owned_ids)
+    jita_station_bids = bids(visible(item["books"].get("jita", []), HUBS["jita"][1], owned_ids))
+    buyback_status = "NO_FRESH_JITA_QUOTE"
+    configured_buyback = floor_quote.get("buyback_net")
+    if configured_buyback is not None or jita_station_bids:
+        unit_buyback = D(configured_buyback) if configured_buyback is not None else (
+            jita_station_bids[0][0] * settings["buyback_rate"])
+        buyback = unit_buyback * quantity
+        buyback_status = "NO_NET_PROCEEDS"
         if buyback > 0:
-            choices.append(dict(action="CANCEL_BUYBACK", reason="CORPORATION_BUYBACK", net=buyback,
-                                freight=D(0), estimated=True))
-    jita_vwap, covered = executable(jita, quantity)
+            buyback_status = "EXPLICIT_NET_FLOOR"
+            if explicit is None or buyback >= explicit * quantity:
+                buyback_status = "AVAILABLE"
+                choices.append(dict(action="CANCEL_BUYBACK", reason="CORPORATION_BUYBACK", net=buyback,
+                                    freight=D(0), estimated=configured_buyback is None))
+    jita_quote = liquidation(jita, quantity)
     unit_volume = item_volume(item)
     volume = unit_volume * quantity
     jita_status = "INSUFFICIENT_BID_DEPTH" if "jita" in item["books"] else "NO_FRESH_JITA_BOOK"
-    if jita_vwap is not None:
+    gross = jita_quote["gross"]
+    if gross is not None:
         trips = 0 if hub == "jita" else dst_trips(volume, settings)
-        gross = jita_vwap * quantity
         can_haul = (0 < unit_volume <= settings["max_volume_m3"]
                     and gross <= trips * settings["standard_collateral"])
         jita_status = "FREIGHT_UNAVAILABLE"
         if hub == "jita" or can_haul:
             jita_status = "NO_NET_PROCEEDS"
             freight = route_hauling_cost(hub, settings) * trips
-            net = gross * (1 - settings["jita_sales_tax"]) - freight
+            net = gross * (1 - alternative_tax) - freight
             if net > 0:
-                jita_status = "AVAILABLE"
-                choices.append(dict(action="CANCEL_JITA", reason="JITA_IMMEDIATE_SALE", net=net,
-                                    freight=freight, shipment_m3=volume, freight_trips=trips, estimated=True))
-    row.update(jita_covered=covered, jita_status=jita_status, alternatives=choices, relist_guard=pricing["reason"],
-               relist_rejections=dict(rejected), relist_ceiling=pricing.get("ceiling"),
-               relist_floor=pricing.get("minimum"))
+                jita_status = "EXPLICIT_NET_FLOOR"
+                if explicit is None or net >= explicit * quantity:
+                    jita_status = "AVAILABLE"
+                    choices.append(dict(action="CANCEL_JITA", reason="JITA_IMMEDIATE_SALE", net=net,
+                                        freight=freight, shipment_m3=volume, freight_trips=trips, estimated=True))
+    row.update(unresolved_bid_ranges=pricing["unresolved_bid_ranges"], jita_covered=jita_quote["covered"], jita_status=jita_status, alternatives=choices,
+               jita_execution=jita_quote, buyback_status=buyback_status, unresolved_jita_bids=sorted(unresolved),
+               relist_guard=pricing["reason"], relist_rejections=dict(rejected), relist_ceiling=pricing.get("ceiling"),
+               relist_floor=pricing.get("minimum"), relist_scenario_prices=pricing.get("scenario_prices"),
+               market_sources=item.get("sources", {}))
     if not choices:
         return dict(row, action="REVIEW", reason="NO_VIABLE_ALTERNATIVE")
     timely_relists = [choice for choice in choices if choice["action"] == "RELIST"
@@ -207,12 +216,14 @@ def evaluate_order(order, row, item, owned_ids, settings, *, fresh_ownership=Tru
     return dict(row, action=best["action"], reason=best["reason"], recommendation=best)
 
 
-def load_order_item(market, order, row, info, settings, now):
+def load_order_item(market, order, row, info, settings, now, distances=None):
     hub = row["hub"]
     places = [hub, "jita"]
     if settings["guardrails"]["arbitrage"]:
         places.append(settings["reference_hub"])
-    books, errors, sources = {}, {}, {}
+    books, errors, sources, ranges = {}, {}, {}, {}
+    if distances is None:
+        distances = {}
     type_id = order["type_id"]
     for place in dict.fromkeys(places):
         try:
@@ -222,6 +233,8 @@ def load_order_item(market, order, row, info, settings, now):
         else:
             key = market_key(f"/markets/{HUBS[place][0]}/orders/", {"type_id": type_id, "order_type": "all"})
             sources[place] = market.sources.get(key)
+            if place in (hub, "jita"):
+                ranges[place] = resolve_bid_ranges(market, place, books[place], distances)
     if hub not in books:
         raise EveToolsError(errors[hub])
     route = f"/markets/{HUBS[hub][0]}/history/"
@@ -229,7 +242,7 @@ def load_order_item(market, order, row, info, settings, now):
     history = market.get(route, params=params)
     sources["history"] = market.sources.get(market_key(route, params))
     return dict(type_id=type_id, quantity=row["quantity"], info=info, books=books,
-                history=history, errors=errors, valued=now, sources=sources)
+                history=history, errors=errors, valued=now, sources=sources, bid_ranges=ranges)
 
 
 def expired_market_inputs(item, now):
@@ -253,6 +266,7 @@ def evaluate_fresh_item(order, row, item, owned_ids, settings, now):
 def load_order_inputs(market, orders, args, settings, can_check):
     inputs = []
     warnings = []
+    distances = {}
     for order in orders:
         if args.hub and STATIONS.get(order["location_id"]) != args.hub:
             continue
@@ -266,7 +280,7 @@ def load_order_inputs(market, orders, args, settings, can_check):
         item = None
         if can_check and row["hub"] and row["side"] == "sell" and row["remaining_days"] > 0:
             try:
-                item = load_order_item(market, order, row, info, settings, now)
+                item = load_order_item(market, order, row, info, settings, now, distances)
             except EveToolsError as exc:
                 row.update(action="REVIEW", reason="MARKET_DATA_UNAVAILABLE", detail=str(exc))
         inputs.append((order, row, info, item))
@@ -276,12 +290,13 @@ def load_order_inputs(market, orders, args, settings, can_check):
 def check_orders(market, orders, inputs, settings, ownership_sources, access_warnings):
     owned_ids = {order["order_id"] for order in orders}
     refreshed = []
+    distances = {}
     # Revalidate once if a quote expired while processing another order.
     for order, row, info, item in inputs:
         now = int(time.time())
         if item and expired_market_inputs(item, time.time()):
             try:
-                item = load_order_item(market, order, row, info, settings, now)
+                item = load_order_item(market, order, row, info, settings, now, distances)
             except EveToolsError as exc:
                 item = None
                 row.update(action="REVIEW", reason="MARKET_DATA_UNAVAILABLE", detail=str(exc))
@@ -303,6 +318,12 @@ def check_orders(market, orders, inputs, settings, ownership_sources, access_war
             reviewed = evaluate_order(order, row, {}, owned_ids, settings, fresh_ownership=not access_warnings)
         warnings.extend(f'ORDER_MARKET_UNAVAILABLE {row["order_id"]} {place} {error}'
                         for place, error in reviewed.get("market_errors", {}).items())
+        if reviewed.get("keep_below_explicit_floor"):
+            warnings.append(f'KEEP_BELOW_EXPLICIT_FLOOR {row["order_id"]} {row["item"]} '
+                            f'net={display(reviewed["keep_unit_net"])} ISK/unit '
+                            f'floor={display(reviewed["explicit_net_floor"])} ISK/unit')
+        if reviewed.get("unresolved_bid_ranges"):
+            warnings.append(f'BID_RANGE_UNVERIFIED {row["order_id"]} immediate quotes exclude unresolved bids')
         rows.append(reviewed)
     return rows, warnings
 
@@ -386,6 +407,10 @@ def explain(report):
                   f'{rec["gain_pct"]:+.2f}% net vs keep', file=sys.stderr)
         elif row["action"] == "CANCEL_JITA":
             print(f'    {rec["freight_trips"]} DST trips · {display(rec["freight"], 0)} ISK freight', file=sys.stderr)
+            steps = row["jita_execution"]["submissions"]
+            if len(steps) > 1:
+                parts = (f'{display(step["quantity"])} at {display(step["limit"])} ISK' for step in steps)
+                print(f'    Separate sales in this order · {" then ".join(parts)}', file=sys.stderr)
         elif row["action"] == "CANCEL_BUYBACK":
             print("    Estimated corporation buyback with no freight charge.", file=sys.stderr)
         elif row.get("relist_floor") is not None and row.get("relist_ceiling") is not None:
@@ -417,9 +442,13 @@ def main(args):
         check = args.order_command == "check"
         warnings = []
         if check and settings["relist_discount"] is None:
-            warnings.append("RELIST_DISCOUNT_UNKNOWN fees assume no discount. Set --relist-discount for your character.")
+            warnings.append(f"RELIST_DISCOUNT_DEFAULT using the {BASE_RELIST_DISCOUNT:.0%} base discount. "
+                            "Set [multisell] relist_discount or pass --relist-discount for your character.")
         if check:
-            warnings.append("STATION_ONLY_BUYS Jita proceeds use station-local bids after tax.")
+            floor_path = settings["floor_file"]
+            if floor_path and args.output and Path(floor_path).resolve() == args.output.resolve():
+                raise ValueError("Floor input and order output paths must be distinct")
+            settings["order_floors"] = read_floors(floor_path)
         with database(cache_dir(), "esi.sqlite3") as db:
             market = Market(db)
             ownership = Ownership(market, settings["characters"])
@@ -440,6 +469,12 @@ def main(args):
                     check_warnings = []
                 break
             warnings.extend(access_warnings + input_warnings + check_warnings)
+            defaults = {row["hub"]: {name: row["fees"][name] for name, source in row["fee_sources"].items()
+                                     if source == "npc_default"}
+                        for row in rows if "npc_default" in row.get("fee_sources", {}).values()}
+            for hub, rates in sorted(defaults.items()):
+                applied = ", ".join(f"{name.replace('_', ' ')} {rate:.2%}" for name, rate in rates.items())
+                warnings.append(f"NPC_FEE_DEFAULTS {hub} uses {applied}. Set [multisell.fees_by_hub.{hub}].")
             unavailable = sum(row.get("reason") in ("STALE_MARKET_DATA", "OWNERSHIP_STALE", "MARKET_DATA_UNAVAILABLE")
                               for row in rows)
             report = dict(orders=rows, warnings=warnings, sources=identity_sources | market.sources,

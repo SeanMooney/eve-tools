@@ -42,6 +42,7 @@ Request the read scopes needed for the task. Asset and trading logins use separa
 - Preserve the difference between zero, unknown, and incomplete. For example, missing ownership data does not establish that the user has zero outstanding orders. Compare proceeds for matching quantities.
 - Report which input failed. Stale Jita data can remove a comparison while fresh local data still supports a Keep recommendation.
 - Test observable changes where they enter the CLI. Keep the v2 regression cases. Use a fixed clock and mocked ESI responses to test expiry, pagination, and ownership.
+- Read expected text fixtures with UTF-8 and universal newlines so checkout settings can use LF or CRLF. For byte-level tests, construct the expected bytes explicitly or pin the fixture's line endings in `.gitattributes`.
 - Register cleanup when you acquire a resource. Use context managers for scoped resources, `fixtures.TempDir` for test directories, and `self.enterContext()` or `self.addCleanup()` for resources owned by the test case.
 
 Use the [architecture guide](architecture.md) to trace an implementation. Update [commands](commands.md), [configuration](configuration.md), or the [market model](market-model.md) when the corresponding behavior changes.

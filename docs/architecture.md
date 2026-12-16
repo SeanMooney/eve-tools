@@ -25,7 +25,7 @@ flowchart LR
 | Storage locations | [paths.py](../src/teim_eve_tools/paths.py) selects configuration, state, and cache directories for each platform. |
 | Assets | [assets.py](../src/teim_eve_tools/assets.py) reads asset pages. [enrich.py](../src/teim_eve_tools/enrich.py) resolves names, locations, and price context. [migrations.py](../src/teim_eve_tools/migrations.py) upgrades saved exports. |
 | Transport and caching | [http.py](../src/teim_eve_tools/http.py) handles HTTP and JSON. [data.py](../src/teim_eve_tools/market/data.py) adds market request keys, expiry, revalidation, and pagination. |
-| New listings | [sell.py](../src/teim_eve_tools/market/sell.py) assembles market inputs and writes the result. [pricing.py](../src/teim_eve_tools/market/pricing.py) selects v2 price candidates. |
+| New listings | [sell.py](../src/teim_eve_tools/market/sell.py) assembles market inputs and writes the result. [pricing.py](../src/teim_eve_tools/market/pricing.py) selects protected price candidates and supplies shared fee and demand calculations. [execution.py](../src/teim_eve_tools/market/execution.py) models queue priority, ranged bids, and immediate sale submissions. |
 | Orders and refresh | [orders.py](../src/teim_eve_tools/market/orders.py) lists and evaluates active orders. [refresh.py](../src/teim_eve_tools/market/refresh.py) selects resources to revalidate. |
 | Ownership and tracking | [tracking.py](../src/teim_eve_tools/market/tracking.py) resolves personal and corporate ownership, records runs, and reconciles order and wallet observations. |
 
@@ -39,11 +39,11 @@ The browser login uses a loopback callback, PKCE verifier, and state check. The 
 
 ## New listings and existing orders
 
-For a new listing, `market sell` groups inventory by type, reads station order books and regional history, and values alternatives after fees and freight. The v2 pricing functions generate candidates, apply price limits, and estimate clearance. The handler then decides which rows qualify for import. It records pricing results separately from whether the import was written.
+For a new listing, `market sell` groups inventory by type, reads regional order books and regional history, and values alternatives after fees and freight. The pricing functions generate candidates, apply price limits, and estimate clearance. The handler then decides which rows qualify for import. It records pricing results separately from whether the import was written.
 
 The calculation uses `Decimal`. Market responses normalize decimal prices consistently on cache reads and network fetches. Reports can carry exact decimal strings. A saved snapshot preserves the market inputs, configuration, and valuation time. Replay checks schema and strategy versions before using those inputs.
 
-For an existing order, `market order check` matches the authenticated order to the public station book. The queue includes cheaper asks and equal-priced asks with earlier or uncertain priority. A reprice queues behind existing asks at the same price. Issuance time and duration determine expiry. Repricing uses the shared v2 price limits and an estimated modification fee. Keeping an order treats the original broker fee as already spent. The check compares net proceeds and clearance against the target and expiry.
+For an existing order, `market order check` matches the authenticated order to the public station book. The queue includes cheaper asks and equal-priced asks with earlier or uncertain priority. A reprice queues behind existing asks at the same price. Issuance time and duration determine expiry. Repricing uses the shared price limits and an estimated modification fee. Keeping an order treats the original broker fee as already spent. The check compares net proceeds and clearance against the target and expiry.
 
 Freshness checks follow the data each order uses. An expired local book or history can block that order. Stale Jita data can remove the Jita sale and buyback estimates while fresh local data still supports a Keep recommendation. If the shared ownership feed expires, the checker attempts a refresh before it advises on the orders.
 

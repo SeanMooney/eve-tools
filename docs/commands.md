@@ -81,7 +81,9 @@ eve-tools market sell --offline --format table --input inventory.tsv
 eve-tools market sell sync --character "Trading Alt"
 ```
 
-The sell command also supports `--format csv` for analysis. A snapshot records the market inputs, inventory, and settings. Replay uses that data and requires a compatible snapshot version. Offline mode uses locally cached data, which can be expired. Select an analysis format for either mode. Use a live run to produce import text. If snapshots contain private order or inventory data, keep them private. A sync reports exit status 3 if some required feeds fail and status 1 if it cannot complete any work.
+The sell command also supports `--format csv` for analysis. A snapshot records the market inputs, inventory, and settings. Replay uses that data and requires a compatible snapshot version. Strategy 3 snapshots replay under the current model and print a warning that recommendations can change. Offline mode uses locally cached data, which can be expired. Select an analysis format for either mode. Use a live run to produce import text. If snapshots contain private order or inventory data, keep them private. A sync reports exit status 3 if some required feeds fail and status 1 if it cannot complete any work.
+
+A protected sell price can be exported with a slow-sale warning. Add `--withhold-slow` to omit that price. The ordinary partial-result rules then govern the remaining rows.
 
 ## Inspect existing orders
 
@@ -93,7 +95,7 @@ eve-tools market order check --hub amarr --format json
 
 `list` shows active buys and sells from the selected logins. `check` recommends **Keep**, **Relist** at a new price, **Sell in Jita**, **Buyback**, or **Review** when it needs more information. The check prices sell orders at supported NPC trade hubs and shows buy orders for monitoring. Omit `--hub` to see orders across locations.
 
-`--target-days` sets your desired clearance time. The order's actual expiry is a separate constraint. `--min-relist-gain 2` requires a gain above 2% for repricing based on proceeds alone. A timing reason can qualify a lower-net reprice. Use `--explain` to see estimated proceeds, queue position, and notes for orders that need attention. The explanation stays on stderr, even when the result is JSON.
+`--target-days` sets your desired clearance time. The order's actual expiry is a separate constraint. `--min-relist-gain 2` requires a gain above 2% for repricing based on proceeds alone. A timing reason can qualify a lower-net reprice. Use `--floor-file PATH` to apply your minimum net price or cost-plus margin to reprices and cancellation sales. Use `--explain` to see estimated proceeds, queue position, and notes for orders that need attention. The explanation stays on stderr, even when the result is JSON.
 
 ## Refresh public or private market data
 

@@ -48,7 +48,7 @@ class ProceedsTests(unittest.TestCase):
 
 
 class PricingTests(unittest.TestCase):
-    def test_v2_reference_batch(self):
+    def test_hardened_reference_batch(self):
         quantities = inventory((AMARR_V2 / "inventory.tsv").read_text(encoding="utf-8"))
         market = json.loads((AMARR_V2 / "market.json").read_text(encoding="utf-8"))
         robust = {}
@@ -68,10 +68,10 @@ class PricingTests(unittest.TestCase):
             if name == "PPD Fullerene Fibers":
                 strict = recommend(asks, bid, hist, count, settings)
                 self.assertEqual((strict["decision"], strict["reason"]), ("REVIEW", "SLOW_SALE"))
-        expected = (AMARR_V2 / "expected.txt").read_bytes()
+        expected = (AMARR_V2 / "expected-hardening.txt").read_text(encoding="utf-8")
         result = formatted({"items": [{"name": n, "price": p, "included": True} for n, p in robust.items()]}, "import")
-        self.assertEqual(result.encode("utf-8"), expected)
-        self.assertEqual(sum(quantities[n] * p for n, p in robust.items()), 410268500)
+        self.assertEqual(result, expected)
+        self.assertEqual(sum(quantities[n] * p for n, p in robust.items()), 412441500)
 
     def test_history_keeps_outliers_but_uses_robust_price_and_spread(self):
         from datetime import date, timedelta
@@ -180,7 +180,8 @@ class OwnershipTests(unittest.TestCase):
         item = dict(type_id=9832, quantity=100, info=dict(name="Coolant", packaged_volume="1"),
                     books={"amarr": [local]}, history=history)
         floors = {"9832": {"buyback_net": "8000"}}
-        settings = {**DEFAULTS, "importer_hauling_cost": D(0)}
+        settings = {**DEFAULTS, "importer_hauling_cost": D(0),
+                    "importer_sales_tax": D(".021"), "importer_broker_fee": D(".009")}
         unavailable, = evaluate_items([item], {}, settings, now.timestamp(), floors=floors)
         self.assertEqual(unavailable["reason"], "ARBITRAGE_DATA_UNAVAILABLE")
         self.assertFalse(unavailable["included"])
@@ -443,7 +444,7 @@ class CommandTests(unittest.TestCase):
                     market.sources[key] = {"expires": evaluated_at + (1 if expires_soon else 10)}
                     station = HUBS["jita" if is_jita else "amarr"][1]
                     return [dict(order_id=1, location_id=station, price="100", volume_remain=500),
-                            dict(order_id=2, location_id=station, price="90", volume_remain=500, is_buy_order=True)]
+                            dict(order_id=2, location_id=station, price="55", volume_remain=500, is_buy_order=True)]
 
                 def record_run(history, report, rows):
                     nonlocal now
@@ -559,7 +560,7 @@ class CommandTests(unittest.TestCase):
                 self.assertRegex(output.getvalue(), r"^Coolant [\d.]+\n$")
                 self.assertIn("NO_VERIFIED_ALTERNATIVE", diagnostics.getvalue())
                 self.assertIn("Estimated listing proceeds (ISK)", diagnostics.getvalue())
-                self.assertIn("24,964.50", diagnostics.getvalue())
+                self.assertIn("23,587.50", diagnostics.getvalue())
                 self.assertIn("Net gain", diagnostics.getvalue())
                 self.assertIn("vs Jita", diagnostics.getvalue())
                 self.assertIn("vs buyback", diagnostics.getvalue())
@@ -619,14 +620,14 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(run(args), 3)
                 self.assertRegex(output.getvalue(), r"^Coolant [\d.]+\n$")
                 self.assertIn("Sell in Jita", diagnostics.getvalue())
-                self.assertIn("ADVICE SELL_IN_JITA item='Viral Agent' estimated net 10,766.20 ISK/unit",
+                self.assertIn("ADVICE SELL_IN_JITA item='Viral Agent' estimated net 10,172.20 ISK/unit",
                               diagnostics.getvalue())
                 self.assertIn("14 ISK freight for the full 3.75 m³ batch", diagnostics.getvalue())
                 listing = json.loads(report_path.read_text(encoding="utf-8"))["items"][0]
-                self.assertEqual(D(listing["jita_sale_net"]), D("27893.10"))
+                self.assertEqual(D(listing["jita_sale_net"]), D("26354.10"))
                 self.assertEqual(D(listing["buyback_total"]), D("25650"))
                 self.assertEqual(D(listing["vs_jita_pct"]),
-                                 (D(listing["net"]) - D("27893.10")) / D("27893.10") * 100)
+                                 (D(listing["net"]) - D("26354.10")) / D("26354.10") * 100)
                 self.assertEqual(D(listing["vs_buyback_pct"]),
                                  (D(listing["net"]) - D("25650")) / D("25650") * 100)
 
@@ -638,10 +639,28 @@ class CommandTests(unittest.TestCase):
                 data = json.loads(output.getvalue())
                 self.assertTrue(data["items"][0]["included"])
                 coolant = data["items"][0]
-                self.assertEqual(D(coolant["immediate_net"]), D(8500) * 3 * D(".979"))
+                self.assertEqual(D(coolant["immediate_net"]), D(8500) * 3 * D(".925"))
                 expected_gain = (D(coolant["net"]) - D(coolant["immediate_net"])) / D(coolant["immediate_net"]) * 100
                 self.assertEqual(D(coolant["vs_immediate_pct"]), expected_gain)
                 self.assertFalse(data["items"][1]["included"])
+
+            captured = json.loads(Path(snapshot).read_text(encoding="utf-8"))
+            captured["strategy_version"] = 3
+            captured["settings"].pop("recent_days")
+            captured["settings"].pop("configured_rates")
+            captured["settings"].pop("rate_and_share_overrides")
+            captured["settings"]["sales_tax"] = "0.021"
+            legacy = Path(directory) / "strategy-3.json"
+            legacy.write_text(json.dumps(captured), encoding="utf-8")
+            with (patch.dict(os.environ, env), patch.object(Market, "get", side_effect=AssertionError("network")),
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
+                args = _parser().parse_args(["market", "sell", "--snapshot", str(legacy), "--format", "json"])
+                self.assertEqual(run(args), 3)
+                replay = json.loads(output.getvalue())
+                self.assertEqual(replay["captured_strategy_version"], 3)
+                self.assertEqual(replay["items"][0]["fees"]["sales_tax"], "0.021")
+                self.assertIn("SNAPSHOT_STRATEGY_CHANGED", diagnostics.getvalue())
 
 
 class AccountSelectionTests(unittest.TestCase):
@@ -737,7 +756,7 @@ mode = "hard"
     def test_default_importer_profit_percent(self):
         settings = self.settings("")
         self.assertEqual(settings["maximum_importer_margin"], D(".035"))
-        self.assertEqual(importer_model(D(97), D(".01"), settings, D(0))["arbitrage_cap"], D("103.5"))
+        self.assertEqual(importer_model(D(97), D(".01"), settings, D(0))["arbitrage_cap"], D(97) / D(".895") * D("1.035"))
 
     def test_global_hauling_and_guardrail_configuration(self):
         config = """[multisell.guardrails]
@@ -759,8 +778,8 @@ hek = 40000000
         self.assertFalse(settings["guardrails"]["arbitrage"])
         self.assertFalse(settings["guardrails"]["historical"])
         self.assertTrue(settings["guardrails"]["economic_floor"])
-        self.assertEqual(importer_model(D(100), D(".01"), settings, D(10))["arbitrage_cap"], D(110) / D(".97") * D("1.04"))
-        self.assertEqual(importer_model(D(100), D(".25"), settings, D(10))["arbitrage_cap"], D(110) / D(".97"))
+        self.assertEqual(importer_model(D(100), D(".01"), settings, D(10))["arbitrage_cap"], D(110) / D(".895") * D("1.04"))
+        self.assertEqual(importer_model(D(100), D(".25"), settings, D(10))["arbitrage_cap"], D(110) / D(".895"))
 
     def test_rejects_unknown_fee_keys_and_misplaced_settings(self):
         with self.assertRaisesRegex(ValueError, "sales_txa"):
