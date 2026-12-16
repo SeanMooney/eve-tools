@@ -6,6 +6,9 @@ from email.message import Message
 from email.utils import formatdate
 from pathlib import Path
 
+from fixtures import TempDir
+from local_storage import storage_environment
+
 from teim_eve_tools.errors import EveToolsError
 from teim_eve_tools.http import EveHTTPError
 from teim_eve_tools.market.data import Market
@@ -14,6 +17,7 @@ from teim_eve_tools.market.sell import (
     DEFAULTS, dst_trips, evaluate_items, formatted, freight_for, importer_positions, inventory, route_hauling_cost,
 )
 from teim_eve_tools.market.tracking import History
+from teim_eve_tools.paths import state_dir
 
 
 AMARR_V2 = Path(__file__).parent / "fixtures" / "amarr-v2"
@@ -371,22 +375,22 @@ class CommandTests(unittest.TestCase):
         import contextlib
         import io
         import os
-        import tempfile
         from unittest.mock import patch
 
         from teim_eve_tools.cli import _parser, run
 
         args = _parser().parse_args(["market", "sell", "sync"])
-        with tempfile.TemporaryDirectory() as directory:
-            env = dict(XDG_CACHE_HOME=directory, XDG_DATA_HOME=directory, EVE_TOOLS_CONFIG_DIR=directory)
+        with TempDir() as temporary:
+            directory = temporary.path
+            env = storage_environment(directory)
             for active, completed, status in (({}, 0, 1), ({"character:1": []}, 0, 3), ({}, 1, 3)):
                 with (self.subTest(status=status, completed=completed),
                       patch.dict(os.environ, env),
                       patch("teim_eve_tools.market.sell.get_ownership",
                             return_value=(object(), active, ["OWNERSHIP_INCOMPLETE"] if not active else [])),
                       patch.object(History, "sync", return_value={"warnings": ["WALLET_UNAVAILABLE"], "synced_feeds": completed}),
-                      contextlib.redirect_stdout(io.StringIO()) as result,
-                      contextlib.redirect_stderr(io.StringIO())):
+                      contextlib.redirect_stdout(self.enterContext(io.StringIO())) as result,
+                      contextlib.redirect_stderr(self.enterContext(io.StringIO()))):
                     self.assertEqual(run(args), status)
                     self.assertEqual(json.loads(result.getvalue())["exit_status"], status)
 
@@ -418,9 +422,10 @@ class CommandTests(unittest.TestCase):
         open_temporary = tempfile.NamedTemporaryFile
 
         for case in ("pipe", "file", "optional"):
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(case=case), TempDir() as temporary:
+                directory = temporary.path
                 root = Path(directory)
-                config = dict(XDG_CACHE_HOME=directory, XDG_DATA_HOME=directory, EVE_TOOLS_CONFIG_DIR=directory)
+                config = storage_environment(directory)
                 report_path = root / "report.json"
                 output_path = root / "prices.txt"
                 output_path.write_text("existing output\n", encoding="utf-8")
@@ -471,15 +476,16 @@ class CommandTests(unittest.TestCase):
                       patch.object(History, "record", record_run),
                       patch("teim_eve_tools.market.sell.time.time", side_effect=lambda: now),
                       patch("teim_eve_tools.output.tempfile.NamedTemporaryFile", side_effect=temporary_file),
-                      patch("sys.stdin", io.StringIO("Coolant\t3\n")),
-                      contextlib.redirect_stdout(io.StringIO()) as output,
-                      contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                      patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\n"))),
+                      contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                      contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                     self.assertEqual(run(_parser().parse_args(options)), 0 if case == "optional" else 1)
 
                 report = json.loads(report_path.read_text(encoding="utf-8"))
                 self.assertEqual(output_path.read_text(encoding="utf-8"), "existing output\n")
                 self.assertTrue(report["items"][0]["included"])
-                with contextlib.closing(sqlite3.connect(root / "eve-tools" / "history.sqlite3")) as db:
+                with (patch.dict(os.environ, config),
+                      contextlib.closing(sqlite3.connect(state_dir() / "history.sqlite3")) as db):
                     output_status, saved = db.execute("SELECT output_status, payload FROM runs").fetchone()
                 self.assertEqual(json.loads(saved), report)
                 if case == "optional":
@@ -508,7 +514,6 @@ class CommandTests(unittest.TestCase):
         import contextlib
         import io
         import os
-        import tempfile
         from datetime import datetime, timedelta, timezone
         from unittest.mock import patch
 
@@ -540,14 +545,15 @@ class CommandTests(unittest.TestCase):
             reference_ask = order(13, ident, 60003760, 9500, False)
             return [order(12, ident, 60003760, 9500, True), reference_ask] if ident == 9832 else [reference_ask]
 
-        with tempfile.TemporaryDirectory() as directory:
-            env = dict(XDG_CACHE_HOME=directory, XDG_DATA_HOME=directory, EVE_TOOLS_CONFIG_DIR=directory)
+        with TempDir() as temporary:
+            directory = temporary.path
+            env = storage_environment(directory)
             snapshot = str(Path(directory) / "snapshot.json")
             with (patch.dict(os.environ, env), patch.object(Market, "get", get),
                   patch.object(Market, "resolve", return_value={"coolant": 9832, "viral agent": 3775}),
-                  patch("sys.stdin", io.StringIO("Coolant\t3\nViral Agent\t2\n")),
-                  contextlib.redirect_stdout(io.StringIO()) as output,
-                  contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                  patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\nViral Agent\t2\n"))),
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                 args = _parser().parse_args(["market", "sell", "--public-only", "--explain", "--save-snapshot", snapshot])
                 self.assertEqual(run(args), 3)
                 self.assertRegex(output.getvalue(), r"^Coolant [\d.]+\n$")
@@ -570,8 +576,8 @@ class CommandTests(unittest.TestCase):
             missing_output = Path(directory) / "missing-dir" / "prices.txt"
             with (patch.dict(os.environ, env), patch.object(Market, "get", get),
                   patch.object(Market, "resolve", return_value={"coolant": 9832}),
-                  patch("sys.stdin", io.StringIO("Coolant\t3\n")),
-                  contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                  patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\n"))),
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                 args = _parser().parse_args(["market", "sell", "--public-only", "--output",
                                              str(missing_output), "--report", str(failed_report)])
                 self.assertEqual(run(args), 1)
@@ -585,9 +591,9 @@ class CommandTests(unittest.TestCase):
             floor_path.write_text('{"3775": {"buyback_net": "20000"}}', encoding="utf-8")
             with (patch.dict(os.environ, env), patch.object(Market, "get", get),
                   patch.object(Market, "resolve", return_value={"coolant": 9832, "viral agent": 3775}),
-                  patch("sys.stdin", io.StringIO("Coolant\t3\nViral Agent\t2\n")),
-                  contextlib.redirect_stdout(io.StringIO()) as output,
-                  contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                  patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\nViral Agent\t2\n"))),
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                 args = _parser().parse_args(["market", "sell", "--public-only", "--explain", "--floor-file", str(floor_path)])
                 self.assertEqual(run(args), 2)
                 self.assertEqual(output.getvalue(), "")
@@ -604,9 +610,9 @@ class CommandTests(unittest.TestCase):
             report_path = Path(directory) / "jita-fallback.json"
             with (patch.dict(os.environ, env), patch.object(Market, "get", get),
                   patch.object(Market, "resolve", return_value={"coolant": 9832, "viral agent": 3775}),
-                  patch("sys.stdin", io.StringIO("Coolant\t3\nViral Agent\t2\n")),
-                  contextlib.redirect_stdout(io.StringIO()) as output,
-                  contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                  patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\nViral Agent\t2\n"))),
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                 args = _parser().parse_args(["market", "sell", "--public-only", "--explain",
                                              "--allow-partial", "--config", str(config_path),
                                              "--report", str(report_path)])
@@ -625,7 +631,8 @@ class CommandTests(unittest.TestCase):
                                  (D(listing["net"]) - D("25650")) / D("25650") * 100)
 
             with (patch.dict(os.environ, env), patch.object(Market, "get", side_effect=AssertionError("network")),
-                  contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO())):
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO()))):
                 args = _parser().parse_args(["market", "sell", "--snapshot", snapshot, "--format", "json"])
                 self.assertEqual(run(args), 3)
                 data = json.loads(output.getvalue())
@@ -693,11 +700,11 @@ class AccountSelectionTests(unittest.TestCase):
 
 class SellingProfileTests(unittest.TestCase):
     def settings(self, config, *args):
-        import tempfile
         from teim_eve_tools.cli import _parser
         from teim_eve_tools.market.sell import settings_for
 
-        with tempfile.TemporaryDirectory() as directory:
+        with TempDir() as temporary:
+            directory = temporary.path
             path = Path(directory) / "multisell.toml"
             path.write_text(config, encoding="utf-8")
             return settings_for(_parser().parse_args(["market", "sell", "--config", str(path), *args]))

@@ -15,15 +15,15 @@ If you change scopes in the portal, authorize the affected character again. Each
 
 ## Files and directories
 
-| What | Default path |
-|---|---|
-| Settings | `~/.config/eve-tools/multisell.toml` |
-| Saved character credentials | `~/.config/eve-tools/tokens.json` |
-| Asset enrichment metadata | `~/.config/eve-tools/metadata-cache.json` |
-| ESI market cache | `~/.cache/eve-tools/esi.sqlite3` |
-| Recommendations and sales observations | `~/.local/share/eve-tools/history.sqlite3` |
+| Platform | Configuration | State | Cache |
+|---|---|---|---|
+| Linux | `~/.config/eve-tools` | `~/.local/state/eve-tools` | `~/.cache/eve-tools` |
+| macOS | `~/Library/Application Support/eve-tools` | `~/Library/Application Support/eve-tools` | `~/Library/Caches/eve-tools` |
+| Windows | `%APPDATA%\eve-tools` | `%LOCALAPPDATA%\eve-tools\State` | `%LOCALAPPDATA%\eve-tools\Cache` |
 
-The tool follows `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`. `EVE_TOOLS_CONFIG_DIR` can set the configuration directory directly. Keep saved tokens private because they can grant access to your EVE data. The market cache, history, reports, and snapshots can contain private trading information. Recommendation history retains 90 days. You control where saved snapshots live and when to delete them.
+On Linux, use absolute paths in `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` to change the base directories. On any platform, `EVE_TOOLS_CONFIG_DIR` overrides the settings directory for `multisell.toml`.
+
+The state directory holds saved logins in `tokens.json` and recommendations and sales observations in `history.sqlite3`. Keep saved tokens private because they grant access to EVE data. Recommendation history retains 90 days. The cache directory holds `metadata-cache.json` and `esi.sqlite3`. Reports, snapshots, and exports use the paths you specify.
 
 ## Selling profiles
 

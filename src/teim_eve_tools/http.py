@@ -7,9 +7,10 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from . import __version__
 from .errors import EveToolsError
 
-USER_AGENT = "eve-tools/0.1 (personal read-only ESI CLI)"
+USER_AGENT = f"eve-tools/{__version__} (personal read-only ESI CLI)"
 
 
 class EveHTTPError(EveToolsError):
@@ -35,10 +36,11 @@ def request_json(
         with urlopen(request, timeout=timeout) as response:
             return json.load(response, parse_float=Decimal if exact_prices else float), response.headers
     except HTTPError as exc:
-        try:
-            detail = json.loads(exc.read().decode("utf-8")).get("error", exc.reason)
-        except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
-            detail = exc.reason
+        with exc:
+            try:
+                detail = json.loads(exc.read().decode("utf-8")).get("error", exc.reason)
+            except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
+                detail = exc.reason
         raise EveHTTPError(exc.code, exc.headers, detail) from exc
     except URLError as exc:
         raise EveToolsError(f"Could not contact EVE: {exc.reason}") from exc

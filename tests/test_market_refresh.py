@@ -1,12 +1,14 @@
 import io
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 from email.message import Message
 from email.utils import formatdate
 from unittest.mock import patch
+
+from fixtures import TempDir
+from local_storage import storage_environment
 
 from teim_eve_tools.cli import _parser, run
 from teim_eve_tools.http import EveHTTPError
@@ -29,7 +31,7 @@ class RefreshTests(unittest.TestCase):
             return [], response
 
         def execute(*flags):
-            with redirect_stdout(io.StringIO()) as output:
+            with redirect_stdout(self.enterContext(io.StringIO())) as output:
                 args = _parser().parse_args(["market", "refresh", "--format", "json", *flags])
                 self.assertEqual(run(args), 0)
                 return json.loads(output.getvalue())["results"]
@@ -37,8 +39,8 @@ class RefreshTests(unittest.TestCase):
         def market(db):
             return Market(db, clock=lambda: now[0], request=request)
 
-        with (tempfile.TemporaryDirectory() as directory,
-              patch.dict(os.environ, {"XDG_CACHE_HOME": directory, "EVE_TOOLS_CONFIG_DIR": directory}),
+        with (TempDir() as temporary,
+              patch.dict(os.environ, storage_environment(temporary.path)),
               patch("teim_eve_tools.market.refresh.Market", side_effect=market)):
             seeded = execute("--hub", "amarr", "--type-id", "9832")
             self.assertEqual([row["source"] for row in seeded], ["fetched", "fetched"])

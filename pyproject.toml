@@ -4,15 +4,19 @@ build-backend = "hatchling.build"
 
 [project]
 name = "teim-eve-tools"
-version = "0.1.0"
+version = "0.0.1"
 description = "A small, read-only EVE Online ESI CLI"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.15"
+dependencies = ["fasteners>=0.20"]
 license = {text = "MIT"}
 authors = [{name = "eve-tools contributors"}]
 
 [project.scripts]
 eve-tools = "teim_eve_tools.cli:main"
+
+[dependency-groups]
+test = ["fixtures"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/teim_eve_tools"]
@@ -21,12 +25,24 @@ packages = ["src/teim_eve_tools"]
 include = ["/src", "/tests", "/docs", "/README.md", "/AGENTS.md", "/pyproject.toml"]
 
 [tool.tox]
-requires = ["tox>=4.19"]
+requires = ["tox>=4.22"]
 env_list = ["py"]
 
 [tool.tox.env_run_base]
 description = "Run the unittest suite against the installed package"
 package = "wheel"
+dependency_groups = ["test"]
 commands = [
 	["python", "-W", "error::ResourceWarning", "-m", "unittest", "discover", "-s", "tests", { replace = "posargs", extend = true }],
 ]
+
+[tool.uvbox.package]
+name = "teim-eve-tools"
+script = "eve-tools"
+
+[tool.uvbox.package.version]
+auto-update = false
+
+[tool.uvbox.uv]
+version = "0.13.13"
+environment = ["UV_PYTHON=3.15", "UV_PYTHON_PREFERENCE=only-managed"]

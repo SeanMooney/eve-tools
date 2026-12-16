@@ -2,6 +2,8 @@ import json
 import os
 import sqlite3
 import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -9,6 +11,7 @@ from uuid import uuid4
 
 from ..errors import EveToolsError
 from ..http import EveHTTPError, request_json
+from ..paths import private_directory
 
 
 ROOT = "https://esi.evetech.net/latest"
@@ -18,17 +21,17 @@ HUBS = {"amarr": (10000043, 60008494), "jita": (10000002, 60003760),
         "hek": (10000042, 60005686)}
 
 
-def database(kind, name):
-    root = Path(os.environ.get("XDG_" + kind + "_HOME") or Path.home() / (".cache" if kind == "CACHE" else ".local/share"))
-    directory = root / "eve-tools"
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+@contextmanager
+def database(directory: Path, name: str) -> Iterator[sqlite3.Connection]:
+    private_directory(directory)
     path = directory / name
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     os.close(fd)
-    path.chmod(0o600)
-    connection = sqlite3.connect(path)
-    connection.execute("PRAGMA foreign_keys=ON")
-    return connection
+    if os.name == "posix":
+        path.chmod(0o600)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("PRAGMA foreign_keys=ON")
+        yield connection
 
 
 def timestamp(value):

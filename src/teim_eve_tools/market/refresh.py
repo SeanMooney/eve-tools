@@ -1,12 +1,12 @@
 import json
 import sqlite3
 import sys
-from contextlib import closing
 from decimal import DecimalException
 from pathlib import Path
 
 from ..errors import EveToolsError
 from ..http import EveHTTPError
+from ..paths import cache_dir
 from .data import COMPATIBILITY_DATE, HUBS, ROOT, Market, database, market_key
 from .sell import json_text, settings_for, table_text, write_output
 from .tracking import Ownership
@@ -90,7 +90,7 @@ def main(args):
         include_own = args.include_own_orders or bool(args.characters)
         settings = settings_for(args) if args.type_id or args.profile or include_own else None
         hub = args.hub or (settings["hub"] if args.type_id or args.profile else None)
-        with closing(database("CACHE", "esi.sqlite3")) as db:
+        with database(cache_dir(), "esi.sqlite3") as db:
             market = Market(db)
             targets = market_targets(market, hub, args.type_id)
             results = list(public_results(market, targets, args.force))

@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import TextIO
 
+from . import __version__
 from .assets import fetch_assets
 from .auth import login
 from .config import list_characters, load_tokens, remove_character, resolve_client_id, use_character
@@ -21,6 +24,7 @@ from .output import atomic_text_writer
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="eve-tools", description="Read-only EVE Online ESI tools")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     auth = commands.add_parser("auth", help="manage EVE SSO authentication")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
@@ -111,6 +115,8 @@ def run(args: argparse.Namespace) -> int:
                 _write_export(stream, args.format, assets, metadata)
             print(f"Exported {len(assets)} assets to {args.output}.", file=sys.stderr)
         else:
+            if args.format == "csv" and isinstance(sys.stdout, io.TextIOWrapper):
+                sys.stdout.reconfigure(newline="")
             _write_export(sys.stdout, args.format, assets, metadata)
     elif args.command == "assets" and args.asset_command in ("enrich", "migrate"):
         source = args.input.resolve()
@@ -125,11 +131,8 @@ def run(args: argparse.Namespace) -> int:
             document = json.loads(args.input.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise EveToolsError(f"Could not read {args.input}: {exc}") from exc
-        resolver = ESIResolver(character=args.character)
-        try:
+        with closing(ESIResolver(character=args.character)) as resolver:
             enriched = migrate_document(document, resolver)
-        finally:
-            resolver.close()
         if args.summary:
             enriched["summary"] = build_summary(enriched["assets"])
         if csv_output is not None:

@@ -57,6 +57,8 @@ wl-paste | eve-tools market sell --profile amarr --allow-partial | wl-copy
 eve-tools market sell --input inventory.tsv --output prices.txt --report report.json 2> multisell.log
 ```
 
+On macOS, use `pbpaste | eve-tools market sell --explain`. In PowerShell, use `Get-Clipboard -Raw | eve-tools market sell --explain`.
+
 Open Multisell in EVE, import the prices and review them before submitting. When you omit file paths, the tool reads stdin and writes only the import lines to stdout. `--input -` and `--output -` explicitly select those streams. Warnings and `--explain` go to stderr. `--public-only` skips character and corporation lookup. If an attempted ownership lookup fails, the tool warns and uses the public book.
 
 A blocked listing normally withholds the batch. Use `--allow-partial` to export eligible rows while leaving the others for review. In Amarr, the tool can omit items with neither a usable Jita sale nor a buyback estimate and still export eligible rows. Buyback and Jita recommendations appear in diagnostics. The import contains standing sell prices only.

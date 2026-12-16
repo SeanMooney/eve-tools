@@ -6,14 +6,13 @@ import sqlite3
 import sys
 import time
 import tomllib
-from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal as D, DecimalException, ROUND_CEILING
 from pathlib import Path
 
-from ..config import config_dir
 from ..errors import EveToolsError
 from ..output import atomic_text_writer
+from ..paths import cache_dir, config_dir, state_dir
 from .data import HUBS, Market, database, market_key
 from .pricing import DEFAULT_GUARDRAILS, executable, history_summary, importer_model, recommend
 from .tracking import History, Ownership, epoch
@@ -573,11 +572,11 @@ def formatted(report, kind):
         return json_text(report)
     fields = ("name", "quantity", "outstanding", "price", "balanced_days", "decision", "reason", "included")
     if kind == "csv":
-        stream = io.StringIO(newline="")
-        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(items)
-        return stream.getvalue()
+        with io.StringIO(newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(items)
+            return stream.getvalue()
     return "\n".join(["\t".join(fields)] +
                      ["\t".join(str(row.get(field, "")) for field in fields) for row in items]) + "\n"
 
@@ -775,7 +774,7 @@ def run(args):
         json.loads(Path(floor_path).read_text(encoding="utf-8"), parse_float=D) if floor_path else {})
     mode = "replay" if replay else "offline" if args.offline else "live"
     now = int(time.time())
-    with closing(database("DATA", "history.sqlite3")) as history_db:
+    with database(state_dir(), "history.sqlite3") as history_db:
         history = History(history_db, now)
         active = {}
         warnings = ["STATION_ONLY_BUYS ranged bids outside the destination station are not evaluated"]
@@ -791,7 +790,7 @@ def run(args):
             if not active and not snapshot.get("ownership_warnings"):
                 warnings.append("OWNERSHIP_INCOMPLETE snapshot has no verified ownership")
         else:
-            with closing(database("CACHE", "esi.sqlite3")) as cache_db:
+            with database(cache_dir(), "esi.sqlite3") as cache_db:
                 market = Market(cache_db, offline=args.offline)
                 owner, active, ownership_warnings = get_ownership(args, market, now, settings["characters"])
                 warnings.extend(ownership_warnings)

@@ -92,27 +92,28 @@ def login(client_id: str, port: int = 8765, *, open_browser: bool = True, tradin
         server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     except OSError as exc:
         raise EveToolsError(f"Could not listen on {redirect_uri}: {exc}") from exc
-    query = urlencode({
-        "response_type": "code",
-        "redirect_uri": redirect_uri,
-        "client_id": client_id,
-        "scope": TRADING_SCOPE if trading else ASSET_SCOPE,
-        "state": state,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
-    })
-    url = f"{AUTHORIZE_URL}?{query}"
-    print(f"Open this URL to authorize your EVE character:\n\n{url}\n")
-    if open_browser:
-        webbrowser.open(url)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        if not event.wait(300):
-            raise EveToolsError("Timed out waiting for EVE authorization.")
-    finally:
-        server.shutdown()
-        server.server_close()
+    with server:
+        query = urlencode({
+            "response_type": "code",
+            "redirect_uri": redirect_uri,
+            "client_id": client_id,
+            "scope": TRADING_SCOPE if trading else ASSET_SCOPE,
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        })
+        url = f"{AUTHORIZE_URL}?{query}"
+        print(f"Open this URL to authorize your EVE character:\n\n{url}\n")
+        if open_browser:
+            webbrowser.open(url)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            if not event.wait(300):
+                raise EveToolsError("Timed out waiting for EVE authorization.")
+        finally:
+            server.shutdown()
+            thread.join()
     if result.get("state") != state:
         raise EveToolsError("Authorization state did not match; refusing the callback.")
     if "error" in result:

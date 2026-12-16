@@ -1,12 +1,14 @@
 import io
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from unittest.mock import patch
+
+from fixtures import TempDir
+from local_storage import storage_environment
 
 from teim_eve_tools.cli import _parser, run
 from teim_eve_tools.market.data import HUBS, Market
@@ -116,7 +118,7 @@ class MarketOrderTests(unittest.TestCase):
         from teim_eve_tools.market.orders import explain
 
         row = advice([offer(2, 95, 1400, age=2)], duration=30, order_target_days=D(5))
-        with redirect_stderr(io.StringIO()) as stream:
+        with redirect_stderr(self.enterContext(io.StringIO())) as stream:
             explain({"orders": [row]})
         text = stream.getvalue()
         self.assertIn("Queue and estimated net proceeds", text)
@@ -156,12 +158,13 @@ class MarketOrderTests(unittest.TestCase):
                              average="100", volume=1000) for day in range(1, 31)]
             return [order, offer(2, 102, 100), offer(3, 110, 100, station=JITA)]
 
-        with (tempfile.TemporaryDirectory() as directory,
-              patch.dict(os.environ, {"XDG_CACHE_HOME": directory, "EVE_TOOLS_CONFIG_DIR": directory}),
+        with (TempDir() as temporary,
+              patch.dict(os.environ, storage_environment(temporary.path)),
               patch("teim_eve_tools.market.orders.Ownership") as owner,
               patch.object(Market, "get", autospec=True, side_effect=get) as request,
               patch("teim_eve_tools.market.orders.time.time", return_value=NOW.timestamp()),
-              redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as diagnostics):
+              redirect_stdout(self.enterContext(io.StringIO())) as output,
+              redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
             owner.return_value.owners.return_value = [("character", 5, "/characters/5"),
                                                        ("corporation", 6, "/corporations/6")]
             owner.return_value.get.side_effect = [[order], [dict(order, order_id=20, is_buy_order=True)]]
