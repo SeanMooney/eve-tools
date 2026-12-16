@@ -1,6 +1,6 @@
 # Architecture and implementation
 
-eve-tools runs on demand as a Python 3.11+ CLI with standard-library runtime dependencies. [pyproject.toml](../pyproject.toml) registers `eve_tools.cli.main` as the entry point.
+The `teim-eve-tools` distribution uses the `teim_eve_tools` Python namespace and requires Python 3.11 or newer. It uses only the standard library at runtime. The `eve-tools` command calls `teim_eve_tools.cli.main`. [Packaging configuration](../pyproject.toml)
 
 ```mermaid
 flowchart LR
@@ -20,15 +20,15 @@ flowchart LR
 
 | Area | Modules |
 |---|---|
-| CLI | [cli.py](../src/eve_tools/cli.py) builds the parser and dispatches to handlers. |
-| Authentication | [auth.py](../src/eve_tools/auth.py) handles PKCE and token exchange. [config.py](../src/eve_tools/config.py) resolves directories and stores character logins. |
-| Assets | [assets.py](../src/eve_tools/assets.py) reads asset pages. [enrich.py](../src/eve_tools/enrich.py) resolves names, locations, and price context. [migrations.py](../src/eve_tools/migrations.py) upgrades saved exports. |
-| Transport and caching | [http.py](../src/eve_tools/http.py) handles HTTP and JSON. [market.py](../src/eve_tools/multisell/market.py) adds market request keys, expiry, revalidation, and pagination. |
-| New listings | [command.py](../src/eve_tools/multisell/command.py) assembles market inputs and writes the result. [pricing.py](../src/eve_tools/multisell/pricing.py) selects v2 price candidates. |
-| Orders and refresh | [orders.py](../src/eve_tools/multisell/orders.py) lists and evaluates active orders. [refresh.py](../src/eve_tools/multisell/refresh.py) selects resources to revalidate. |
-| Ownership and tracking | [tracking.py](../src/eve_tools/multisell/tracking.py) resolves personal and corporate ownership, records runs, and reconciles order and wallet observations. |
+| CLI | [cli.py](../src/teim_eve_tools/cli.py) builds the parser and dispatches to handlers. |
+| Authentication | [auth.py](../src/teim_eve_tools/auth.py) handles PKCE and token exchange. [config.py](../src/teim_eve_tools/config.py) resolves directories and stores character logins. |
+| Assets | [assets.py](../src/teim_eve_tools/assets.py) reads asset pages. [enrich.py](../src/teim_eve_tools/enrich.py) resolves names, locations, and price context. [migrations.py](../src/teim_eve_tools/migrations.py) upgrades saved exports. |
+| Transport and caching | [http.py](../src/teim_eve_tools/http.py) handles HTTP and JSON. [data.py](../src/teim_eve_tools/market/data.py) adds market request keys, expiry, revalidation, and pagination. |
+| New listings | [sell.py](../src/teim_eve_tools/market/sell.py) assembles market inputs and writes the result. [pricing.py](../src/teim_eve_tools/market/pricing.py) selects v2 price candidates. |
+| Orders and refresh | [orders.py](../src/teim_eve_tools/market/orders.py) lists and evaluates active orders. [refresh.py](../src/teim_eve_tools/market/refresh.py) selects resources to revalidate. |
+| Ownership and tracking | [tracking.py](../src/teim_eve_tools/market/tracking.py) resolves personal and corporate ownership, records runs, and reconciles order and wallet observations. |
 
-The market handlers still live in the `multisell` package. `command.py` contains shared settings, freight, order normalization, and output helpers. The numerical pricing functions take prepared data and can run without ESI or the CLI.
+`market.sell` contains shared settings, freight, order normalization, and output helpers. The pricing functions take prepared data and can run without ESI or the CLI.
 
 ## Authentication and ownership
 

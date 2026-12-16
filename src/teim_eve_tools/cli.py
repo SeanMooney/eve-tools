@@ -10,13 +10,13 @@ from typing import TextIO
 from .assets import fetch_assets
 from .auth import login
 from .config import list_characters, load_tokens, remove_character, resolve_client_id, use_character
-from .errors import EveToolsError
 from .enrich import ESIResolver, build_summary, write_csv
+from .errors import EveToolsError
+from .market import orders as market_orders
+from .market import refresh as market_refresh
+from .market import sell as market_sell
 from .migrations import migrate_document
 from .output import atomic_text_writer
-from .multisell import command as multisell
-from .multisell import orders as market_orders
-from .multisell import refresh as market_refresh
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -57,7 +57,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--character", help="saved character name or ID (default: current character)")
     market = commands.add_parser("market", help="price inventory and inspect market orders")
     market_commands = market.add_subparsers(dest="market_command", required=True)
-    multisell.add_parser(market_commands)
+    market_sell.add_parser(market_commands)
     market_orders.add_parser(market_commands)
     market_refresh.add_parser(market_commands)
     return parser
@@ -80,7 +80,7 @@ def _write_export(stream: TextIO, format_name: str, assets: list[dict[str, objec
 def run(args: argparse.Namespace) -> int:
     if args.command == "market":
         if args.market_command == "sell":
-            return multisell.main(args)
+            return market_sell.main(args)
         if args.market_command == "order":
             return market_orders.main(args)
         return market_refresh.main(args)

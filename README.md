@@ -1,4 +1,4 @@
-# eve-tools
+# teim-eve-tools
 
 A deliberately small, read-only Python CLI for EVE Online's ESI API. It saves
 logins for multiple characters and can export all of a selected character’s assets
@@ -39,7 +39,11 @@ The CLI is a native/public client and does not use or need a client secret.
 
 ## Install and use
 
-From this checkout:
+The Python distribution is `teim-eve-tools`. Run it with the `eve-tools` command.
+
+If you installed the former `eve-tools` distribution in this virtual environment, remove it with `.venv/bin/python -m pip uninstall eve-tools` before installing the renamed package. The new installation uses your existing logins, settings, and caches.
+
+Install from this checkout.
 
 ```bash
 python3 -m venv .venv
@@ -121,7 +125,7 @@ eve-tools assets migrate enriched-assets.json --in-place --csv enriched-assets.c
 
 Migration is idempotent: running it again on a current export makes no data
 changes. Future format repairs can be added as one forward migration in
-`src/eve_tools/migrations.py`; callers can also use `migrate_document()` directly.
+`src/teim_eve_tools/migrations.py`; callers can also use `migrate_document()` directly.
 
 ## Price a Multisell batch
 

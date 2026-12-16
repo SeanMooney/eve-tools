@@ -6,12 +6,14 @@ from email.message import Message
 from email.utils import formatdate
 from pathlib import Path
 
-from eve_tools.errors import EveToolsError
-from eve_tools.http import EveHTTPError
-from eve_tools.multisell.command import DEFAULTS, dst_trips, evaluate_items, formatted, freight_for, importer_positions, inventory, route_hauling_cost
-from eve_tools.multisell.market import Market
-from eve_tools.multisell.pricing import history_summary, importer_model, previous_tick, recommend
-from eve_tools.multisell.tracking import History
+from teim_eve_tools.errors import EveToolsError
+from teim_eve_tools.http import EveHTTPError
+from teim_eve_tools.market.data import Market
+from teim_eve_tools.market.pricing import history_summary, importer_model, previous_tick, recommend
+from teim_eve_tools.market.sell import (
+    DEFAULTS, dst_trips, evaluate_items, formatted, freight_for, importer_positions, inventory, route_hauling_cost,
+)
+from teim_eve_tools.market.tracking import History
 
 
 AMARR_V2 = Path(__file__).parent / "fixtures" / "amarr-v2"
@@ -19,7 +21,7 @@ AMARR_V2 = Path(__file__).parent / "fixtures" / "amarr-v2"
 
 class ProceedsTests(unittest.TestCase):
     def test_batch_compares_only_matching_quantities_with_full_depth(self):
-        from eve_tools.multisell.command import proceeds_summary
+        from teim_eve_tools.market.sell import proceeds_summary
 
         rows = [
             dict(included=True, gross=D(120), net=D(110), immediate_net=D(100), vs_immediate_pct=D(10)),
@@ -372,7 +374,7 @@ class CommandTests(unittest.TestCase):
         import tempfile
         from unittest.mock import patch
 
-        from eve_tools.cli import _parser, run
+        from teim_eve_tools.cli import _parser, run
 
         args = _parser().parse_args(["market", "sell", "sync"])
         with tempfile.TemporaryDirectory() as directory:
@@ -380,7 +382,7 @@ class CommandTests(unittest.TestCase):
             for active, completed, status in (({}, 0, 1), ({"character:1": []}, 0, 3), ({}, 1, 3)):
                 with (self.subTest(status=status, completed=completed),
                       patch.dict(os.environ, env),
-                      patch("eve_tools.multisell.command.get_ownership",
+                      patch("teim_eve_tools.market.sell.get_ownership",
                             return_value=(object(), active, ["OWNERSHIP_INCOMPLETE"] if not active else [])),
                       patch.object(History, "sync", return_value={"warnings": ["WALLET_UNAVAILABLE"], "synced_feeds": completed}),
                       contextlib.redirect_stdout(io.StringIO()) as result,
@@ -389,8 +391,8 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(json.loads(result.getvalue())["exit_status"], status)
 
     def test_expired_optional_market_is_dropped_without_removing_required_quotes(self):
-        from eve_tools.multisell.command import omit_expired_comparisons
-        from eve_tools.multisell.market import HUBS, market_key
+        from teim_eve_tools.market.sell import omit_expired_comparisons
+        from teim_eve_tools.market.data import HUBS, market_key
 
         item = {"type_id": 1, "books": {"amarr": [], "jita": [], "hek": []}}
         sources = {market_key(f"/markets/{HUBS[hub][0]}/orders/", {"type_id": 1, "order_type": "all"}):
@@ -408,8 +410,8 @@ class CommandTests(unittest.TestCase):
         from datetime import date, timedelta
         from unittest.mock import patch
 
-        from eve_tools.cli import _parser, run
-        from eve_tools.multisell.market import HUBS, market_key
+        from teim_eve_tools.cli import _parser, run
+        from teim_eve_tools.market.data import HUBS, market_key
 
         evaluated_at = 1767225600  # 2026-01-01 UTC
         record = History.record
@@ -467,8 +469,8 @@ class CommandTests(unittest.TestCase):
                 with (patch.dict(os.environ, config), patch.object(Market, "get", get),
                       patch.object(Market, "resolve", return_value={"coolant": 9832}),
                       patch.object(History, "record", record_run),
-                      patch("eve_tools.multisell.command.time.time", side_effect=lambda: now),
-                      patch("eve_tools.output.tempfile.NamedTemporaryFile", side_effect=temporary_file),
+                      patch("teim_eve_tools.market.sell.time.time", side_effect=lambda: now),
+                      patch("teim_eve_tools.output.tempfile.NamedTemporaryFile", side_effect=temporary_file),
                       patch("sys.stdin", io.StringIO("Coolant\t3\n")),
                       contextlib.redirect_stdout(io.StringIO()) as output,
                       contextlib.redirect_stderr(io.StringIO()) as diagnostics):
@@ -494,8 +496,8 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(output_status, "withheld")
 
     def test_removed_strategy_is_rejected(self):
-        from eve_tools.cli import _parser
-        from eve_tools.multisell.command import settings_for
+        from teim_eve_tools.cli import _parser
+        from teim_eve_tools.market.sell import settings_for
 
         args = _parser().parse_args(["market", "sell"])
         with self.assertRaisesRegex(ValueError, "Only robust v2 pricing is supported"):
@@ -510,7 +512,7 @@ class CommandTests(unittest.TestCase):
         from datetime import datetime, timedelta, timezone
         from unittest.mock import patch
 
-        from eve_tools.cli import _parser, run
+        from teim_eve_tools.cli import _parser, run
 
         def order(id_, type_id, station, price, buy):
             return dict(order_id=id_, type_id=type_id, location_id=station, price=str(price),
@@ -639,9 +641,9 @@ class AccountSelectionTests(unittest.TestCase):
     def test_profile_queries_only_trading_alt_and_its_corporation(self):
         from unittest.mock import Mock, patch
 
-        from eve_tools.cli import _parser
-        from eve_tools.multisell.command import settings_for
-        from eve_tools.multisell.tracking import Ownership
+        from teim_eve_tools.cli import _parser
+        from teim_eve_tools.market.sell import settings_for
+        from teim_eve_tools.market.tracking import Ownership
 
         with patch.object(Path, "exists", return_value=True), patch.object(
             Path, "read_text", return_value='[profiles.trade]\ncharacters = ["Trading Alt"]\n'
@@ -651,8 +653,8 @@ class AccountSelectionTests(unittest.TestCase):
         market.get.side_effect = [{"corporation_id": 25}, [], []]
         tokens = dict(character_id=2, access_token="alt-token",
                       scope="esi-markets.read_character_orders.v1 esi-markets.read_corporation_orders.v1")
-        with patch("eve_tools.multisell.tracking.load_tokens", return_value=tokens) as load, patch(
-            "eve_tools.multisell.tracking.valid_access", return_value=tokens
+        with patch("teim_eve_tools.market.tracking.load_tokens", return_value=tokens) as load, patch(
+            "teim_eve_tools.market.tracking.valid_access", return_value=tokens
         ):
             owned = Ownership(market, settings["characters"]).active()
         load.assert_called_once_with("Trading Alt")
@@ -663,7 +665,7 @@ class AccountSelectionTests(unittest.TestCase):
     def test_shared_corporation_uses_second_character_if_first_is_denied(self):
         from unittest.mock import Mock, patch
 
-        from eve_tools.multisell.tracking import Ownership
+        from teim_eve_tools.market.tracking import Ownership
 
         def token(ident):
             return dict(character_id=ident, access_token=str(ident),
@@ -679,8 +681,8 @@ class AccountSelectionTests(unittest.TestCase):
             return {"corporation_id": 25}
 
         market.get.side_effect = request
-        with patch("eve_tools.multisell.tracking.load_tokens", side_effect=token), patch(
-            "eve_tools.multisell.tracking.valid_access", side_effect=token
+        with patch("teim_eve_tools.market.tracking.load_tokens", side_effect=token), patch(
+            "teim_eve_tools.market.tracking.valid_access", side_effect=token
         ):
             ownership = Ownership(market, [1, 2, 1])
             owned = ownership.active()
@@ -692,8 +694,8 @@ class AccountSelectionTests(unittest.TestCase):
 class SellingProfileTests(unittest.TestCase):
     def settings(self, config, *args):
         import tempfile
-        from eve_tools.cli import _parser
-        from eve_tools.multisell.command import settings_for
+        from teim_eve_tools.cli import _parser
+        from teim_eve_tools.market.sell import settings_for
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "multisell.toml"

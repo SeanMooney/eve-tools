@@ -14,7 +14,7 @@ from pathlib import Path
 from ..config import config_dir
 from ..errors import EveToolsError
 from ..output import atomic_text_writer
-from .market import HUBS, Market, database, market_key
+from .data import HUBS, Market, database, market_key
 from .pricing import DEFAULT_GUARDRAILS, executable, history_summary, importer_model, recommend
 from .tracking import History, Ownership, epoch
 

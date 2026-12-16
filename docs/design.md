@@ -1,6 +1,6 @@
 # CLI design and coding conventions
 
-The CLI groups commands by what the user works with. `auth` manages saved characters, `assets` works with asset exports, and `market` handles pricing and orders. Register new commands under the appropriate parser in [cli.py](../src/eve_tools/cli.py). Command help must work without configuration, credentials, or network access.
+The CLI groups commands by what the user works with. `auth` manages saved characters, `assets` works with asset exports, and `market` handles pricing and orders. Register new commands under the appropriate parser in [cli.py](../src/teim_eve_tools/cli.py). Command help must work without configuration, credentials, or network access.
 
 ## Command contracts
 

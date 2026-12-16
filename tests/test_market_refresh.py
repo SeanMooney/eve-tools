@@ -8,9 +8,9 @@ from email.message import Message
 from email.utils import formatdate
 from unittest.mock import patch
 
-from eve_tools.cli import _parser, run
-from eve_tools.http import EveHTTPError
-from eve_tools.multisell.market import Market
+from teim_eve_tools.cli import _parser, run
+from teim_eve_tools.http import EveHTTPError
+from teim_eve_tools.market.data import Market
 
 
 class RefreshTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class RefreshTests(unittest.TestCase):
 
         with (tempfile.TemporaryDirectory() as directory,
               patch.dict(os.environ, {"XDG_CACHE_HOME": directory, "EVE_TOOLS_CONFIG_DIR": directory}),
-              patch("eve_tools.multisell.refresh.Market", side_effect=market)):
+              patch("teim_eve_tools.market.refresh.Market", side_effect=market)):
             seeded = execute("--hub", "amarr", "--type-id", "9832")
             self.assertEqual([row["source"] for row in seeded], ["fetched", "fetched"])
             now[0] = 1001
