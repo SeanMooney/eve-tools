@@ -1,4 +1,4 @@
-# eve-tools
+# teim-eve-tools
 
 A deliberately small, read-only Python CLI for EVE Online's ESI API. It saves
 logins for multiple characters and can export all of a selected character’s assets
@@ -18,7 +18,7 @@ as JSON, JSON Lines, or CSV.
 
 ## Requirements and EVE application setup
 
-- Python 3.11 or newer on a POSIX system such as Linux or macOS
+- Python 3.15 or newer for a Python installation on Linux, macOS, or Windows
 - An application in the [EVE developers portal](https://developers.eveonline.com/applications)
 
 Create an application that supports the **Authorization Code with PKCE** flow,
@@ -39,15 +39,29 @@ The CLI is a native/public client and does not use or need a client secret.
 
 ## Install and use
 
-From this checkout:
+The Python distribution is `teim-eve-tools`. Run it with the `eve-tools` command.
+The [launcher build guide](docs/repo-overview.md#launcher-builds) covers uvbox packaging for Linux, macOS, and Windows.
+
+Install from this checkout on Linux or macOS.
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -e .
+python3.15 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
 export EVE_CLIENT_ID='your application client ID'
-.venv/bin/eve-tools auth login
-.venv/bin/eve-tools auth status
-.venv/bin/eve-tools assets export --format json --output assets.json
+eve-tools auth login
+eve-tools auth status
+eve-tools assets export --format json --output assets.json
+```
+
+In PowerShell on Windows, run the commands from the virtual environment directly.
+
+```powershell
+py -3.15 -m venv .venv
+& .\.venv\Scripts\python.exe -m pip install -e .
+$env:EVE_CLIENT_ID = 'your application client ID'
+& .\.venv\Scripts\eve-tools.exe auth login
+& .\.venv\Scripts\eve-tools.exe assets export --format json --output assets.json
 ```
 
 Other machine-readable forms:
@@ -66,10 +80,7 @@ optional `is_blueprint_copy`.
 For login, the client ID is read from `--client-id`, then the environment,
 then `EVE_CLIENT_ID=...` in the current directory’s `.env` file.
 
-Tokens are stored in `$XDG_CONFIG_HOME/eve-tools/tokens.json` (normally
-`~/.config/eve-tools/tokens.json`) with owner-only permissions. This file contains
-a long-lived refresh token: do not publish, commit, or share it. Use `eve-tools auth logout --character "Character Name"` to remove one login locally, and revoke the application through EVE
-SSO if the token may have leaked.
+The per-user state directory holds `tokens.json`. Keep this file private because it contains refresh tokens. Use `eve-tools auth logout --character "Character Name"` to remove a saved login. [Storage locations](docs/configuration.md#files-and-directories)
 
 ## Current scope
 
@@ -93,9 +104,7 @@ eve-tools assets enrich assets.json -o enriched-assets.json \
 writes a second, flattened file while JSON remains the canonical output. Without
 `-o`, enriched JSON is written to stdout.
 
-Type and universe metadata is read from official ESI and cached at
-`~/.config/eve-tools/metadata-cache.json`. Static records are cached for 30 days;
-market prices, asset names, and structures for one day. Failed lookups are cached
+The tool reads type and universe metadata from ESI and stores it in the platform cache directory as `metadata-cache.json`. It caches static records for 30 days and market prices, asset names, and structures for one day. Failed lookups are cached
 briefly and reported in `metadata.lookup_warnings`; assets are never discarded.
 Price fields use ESI's `average_price`, so they are estimates rather than live
 buy/sell quotes.
@@ -121,7 +130,7 @@ eve-tools assets migrate enriched-assets.json --in-place --csv enriched-assets.c
 
 Migration is idempotent: running it again on a current export makes no data
 changes. Future format repairs can be added as one forward migration in
-`src/eve_tools/migrations.py`; callers can also use `migrate_document()` directly.
+`src/teim_eve_tools/migrations.py`; callers can also use `migrate_document()` directly.
 
 ## Price a Multisell batch
 

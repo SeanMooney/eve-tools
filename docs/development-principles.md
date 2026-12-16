@@ -46,7 +46,7 @@ Before settling on a design, identify the affected contracts. A change to import
 | A large change needs many sources | **Guard the Context Window.** Read files relevant to the decision and summarize the evidence you need. |
 | A decision is routine and reversible | **Never Block on the Human.** Proceed within scope and state material assumptions. Ask when product direction, permissions, or irreversible changes require it. |
 
-The tests most often relevant to market changes are [Multisell](../tests/test_multisell.py), [order checks](../tests/test_market_orders.py), and [refresh](../tests/test_market_refresh.py).
+The tests most often relevant to market changes cover [listing recommendations](../tests/test_market_sell.py), [order checks](../tests/test_market_orders.py), and [refresh](../tests/test_market_refresh.py).
 
 ## Source
 

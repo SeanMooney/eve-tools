@@ -1,24 +1,18 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
 import shlex
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from fasteners import InterProcessLock
+
 from .errors import EveToolsError
-
-
-def config_dir() -> Path:
-    override = os.environ.get("EVE_TOOLS_CONFIG_DIR")
-    if override:
-        return Path(override).expanduser()
-    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return base / "eve-tools"
+from .output import atomic_text_writer
+from .paths import private_directory, state_dir
 
 
 def resolve_client_id(explicit: str | None) -> str | None:
@@ -48,7 +42,7 @@ def resolve_client_id(explicit: str | None) -> str | None:
 
 
 def token_path() -> Path:
-    return config_dir() / "tokens.json"
+    return state_dir() / "tokens.json"
 
 
 def _registry() -> dict[str, Any]:
@@ -90,46 +84,41 @@ def _select(registry, character: str | int | None) -> str:
 
 
 def load_tokens(character: str | int | None = None) -> dict[str, Any]:
-    registry = _registry()
-    return registry["characters"][_select(registry, character)]
+    with _locked_registry() as registry:
+        return registry["characters"][_select(registry, character)]
 
 
 def list_characters() -> list[dict[str, Any]]:
-    registry = _registry()
     fields = ("character_id", "character_name", "scope", "expires_at")
-    return [dict({field: tokens.get(field) for field in fields}, default=key == registry["default"])
-            for key, tokens in registry["characters"].items()]
+    with _locked_registry() as registry:
+        return [dict({field: tokens.get(field) for field in fields}, default=key == registry["default"])
+                for key, tokens in registry["characters"].items()]
 
 
 @contextmanager
-def _edit_registry():
-    directory = config_dir()
+def _locked_registry():
+    directory = state_dir()
+    lock = InterProcessLock(directory / "tokens.lock")
     try:
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        directory.chmod(0o700)
-        fd = os.open(directory / "tokens.lock", os.O_CREAT | os.O_RDWR, 0o600)
-        with os.fdopen(fd, "wb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        private_directory(directory)
+        if not lock.acquire(timeout=30):
+            raise EveToolsError("Timed out waiting for another eve-tools process to release the token store.")
+        try:
             yield _registry()
+        finally:
+            lock.release()
     except OSError as exc:
-        raise EveToolsError(f"Could not update token store: {exc}") from exc
+        raise EveToolsError(f"Could not access token store: {exc}") from exc
 
 
 def _write_registry(registry):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=config_dir(),
-                                     prefix=".tokens-", delete=False) as handle:
-        temporary = Path(handle.name)
-        try:
-            json.dump(registry, handle, indent=2)
-            handle.close()
-            os.replace(temporary, token_path())
-        finally:
-            temporary.unlink(missing_ok=True)
+    with atomic_text_writer(token_path()) as stream:
+        json.dump(registry, stream, indent=2)
 
 
 def save_tokens(tokens: dict[str, Any]) -> None:
     key = str(tokens.get("character_id", "legacy"))
-    with _edit_registry() as registry:
+    with _locked_registry() as registry:
         registry["characters"][key] = tokens
         registry["default"] = key
         _write_registry(registry)
@@ -137,7 +126,7 @@ def save_tokens(tokens: dict[str, Any]) -> None:
 
 def refresh_tokens(character, exchange, *, expires_before):
     # Serialize refreshes so a concurrent run cannot rotate the same refresh token twice.
-    with _edit_registry() as registry:
+    with _locked_registry() as registry:
         key = _select(registry, character)
         tokens = registry["characters"][key]
         if int(tokens.get("expires_at", 0)) <= expires_before:
@@ -147,7 +136,7 @@ def refresh_tokens(character, exchange, *, expires_before):
 
 
 def remove_character(character: str | int | None = None) -> dict[str, Any] | None:
-    with _edit_registry() as registry:
+    with _locked_registry() as registry:
         if not registry["characters"] and character is None:
             return None
         key = _select(registry, character)
@@ -162,7 +151,7 @@ def remove_character(character: str | int | None = None) -> dict[str, Any] | Non
 
 
 def use_character(character: str | int) -> dict[str, Any]:
-    with _edit_registry() as registry:
+    with _locked_registry() as registry:
         key = _select(registry, character)
         registry["default"] = key
         _write_registry(registry)

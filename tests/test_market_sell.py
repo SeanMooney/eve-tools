@@ -6,12 +6,18 @@ from email.message import Message
 from email.utils import formatdate
 from pathlib import Path
 
-from eve_tools.errors import EveToolsError
-from eve_tools.http import EveHTTPError
-from eve_tools.multisell.command import DEFAULTS, dst_trips, evaluate_items, formatted, freight_for, importer_positions, inventory, route_hauling_cost
-from eve_tools.multisell.market import Market
-from eve_tools.multisell.pricing import history_summary, importer_model, previous_tick, recommend
-from eve_tools.multisell.tracking import History
+from fixtures import TempDir
+from local_storage import storage_environment
+
+from teim_eve_tools.errors import EveToolsError
+from teim_eve_tools.http import EveHTTPError
+from teim_eve_tools.market.data import Market
+from teim_eve_tools.market.pricing import history_summary, importer_model, previous_tick, recommend
+from teim_eve_tools.market.sell import (
+    DEFAULTS, dst_trips, evaluate_items, formatted, freight_for, importer_positions, inventory, route_hauling_cost,
+)
+from teim_eve_tools.market.tracking import History
+from teim_eve_tools.paths import state_dir
 
 
 AMARR_V2 = Path(__file__).parent / "fixtures" / "amarr-v2"
@@ -19,7 +25,7 @@ AMARR_V2 = Path(__file__).parent / "fixtures" / "amarr-v2"
 
 class ProceedsTests(unittest.TestCase):
     def test_batch_compares_only_matching_quantities_with_full_depth(self):
-        from eve_tools.multisell.command import proceeds_summary
+        from teim_eve_tools.market.sell import proceeds_summary
 
         rows = [
             dict(included=True, gross=D(120), net=D(110), immediate_net=D(100), vs_immediate_pct=D(10)),
@@ -369,28 +375,28 @@ class CommandTests(unittest.TestCase):
         import contextlib
         import io
         import os
-        import tempfile
         from unittest.mock import patch
 
-        from eve_tools.cli import _parser, run
+        from teim_eve_tools.cli import _parser, run
 
         args = _parser().parse_args(["market", "sell", "sync"])
-        with tempfile.TemporaryDirectory() as directory:
-            env = dict(XDG_CACHE_HOME=directory, XDG_DATA_HOME=directory, EVE_TOOLS_CONFIG_DIR=directory)
+        with TempDir() as temporary:
+            directory = temporary.path
+            env = storage_environment(directory)
             for active, completed, status in (({}, 0, 1), ({"character:1": []}, 0, 3), ({}, 1, 3)):
                 with (self.subTest(status=status, completed=completed),
                       patch.dict(os.environ, env),
-                      patch("eve_tools.multisell.command.get_ownership",
+                      patch("teim_eve_tools.market.sell.get_ownership",
                             return_value=(object(), active, ["OWNERSHIP_INCOMPLETE"] if not active else [])),
                       patch.object(History, "sync", return_value={"warnings": ["WALLET_UNAVAILABLE"], "synced_feeds": completed}),
-                      contextlib.redirect_stdout(io.StringIO()) as result,
-                      contextlib.redirect_stderr(io.StringIO())):
+                      contextlib.redirect_stdout(self.enterContext(io.StringIO())) as result,
+                      contextlib.redirect_stderr(self.enterContext(io.StringIO()))):
                     self.assertEqual(run(args), status)
                     self.assertEqual(json.loads(result.getvalue())["exit_status"], status)
 
     def test_expired_optional_market_is_dropped_without_removing_required_quotes(self):
-        from eve_tools.multisell.command import omit_expired_comparisons
-        from eve_tools.multisell.market import HUBS, market_key
+        from teim_eve_tools.market.sell import omit_expired_comparisons
+        from teim_eve_tools.market.data import HUBS, market_key
 
         item = {"type_id": 1, "books": {"amarr": [], "jita": [], "hek": []}}
         sources = {market_key(f"/markets/{HUBS[hub][0]}/orders/", {"type_id": 1, "order_type": "all"}):
@@ -408,17 +414,18 @@ class CommandTests(unittest.TestCase):
         from datetime import date, timedelta
         from unittest.mock import patch
 
-        from eve_tools.cli import _parser, run
-        from eve_tools.multisell.market import HUBS, market_key
+        from teim_eve_tools.cli import _parser, run
+        from teim_eve_tools.market.data import HUBS, market_key
 
         evaluated_at = 1767225600  # 2026-01-01 UTC
         record = History.record
         open_temporary = tempfile.NamedTemporaryFile
 
         for case in ("pipe", "file", "optional"):
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(case=case), TempDir() as temporary:
+                directory = temporary.path
                 root = Path(directory)
-                config = dict(XDG_CACHE_HOME=directory, XDG_DATA_HOME=directory, EVE_TOOLS_CONFIG_DIR=directory)
+                config = storage_environment(directory)
                 report_path = root / "report.json"
                 output_path = root / "prices.txt"
                 output_path.write_text("existing output\n", encoding="utf-8")
@@ -467,17 +474,18 @@ class CommandTests(unittest.TestCase):
                 with (patch.dict(os.environ, config), patch.object(Market, "get", get),
                       patch.object(Market, "resolve", return_value={"coolant": 9832}),
                       patch.object(History, "record", record_run),
-                      patch("eve_tools.multisell.command.time.time", side_effect=lambda: now),
-                      patch("eve_tools.output.tempfile.NamedTemporaryFile", side_effect=temporary_file),
-                      patch("sys.stdin", io.StringIO("Coolant\t3\n")),
-                      contextlib.redirect_stdout(io.StringIO()) as output,
-                      contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                      patch("teim_eve_tools.market.sell.time.time", side_effect=lambda: now),
+                      patch("teim_eve_tools.output.tempfile.NamedTemporaryFile", side_effect=temporary_file),
+                      patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\n"))),
+                      contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                      contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                     self.assertEqual(run(_parser().parse_args(options)), 0 if case == "optional" else 1)
 
                 report = json.loads(report_path.read_text(encoding="utf-8"))
                 self.assertEqual(output_path.read_text(encoding="utf-8"), "existing output\n")
                 self.assertTrue(report["items"][0]["included"])
-                with contextlib.closing(sqlite3.connect(root / "eve-tools" / "history.sqlite3")) as db:
+                with (patch.dict(os.environ, config),
+                      contextlib.closing(sqlite3.connect(state_dir() / "history.sqlite3")) as db):
                     output_status, saved = db.execute("SELECT output_status, payload FROM runs").fetchone()
                 self.assertEqual(json.loads(saved), report)
                 if case == "optional":
@@ -494,8 +502,8 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(output_status, "withheld")
 
     def test_removed_strategy_is_rejected(self):
-        from eve_tools.cli import _parser
-        from eve_tools.multisell.command import settings_for
+        from teim_eve_tools.cli import _parser
+        from teim_eve_tools.market.sell import settings_for
 
         args = _parser().parse_args(["market", "sell"])
         with self.assertRaisesRegex(ValueError, "Only robust v2 pricing is supported"):
@@ -506,11 +514,10 @@ class CommandTests(unittest.TestCase):
         import contextlib
         import io
         import os
-        import tempfile
         from datetime import datetime, timedelta, timezone
         from unittest.mock import patch
 
-        from eve_tools.cli import _parser, run
+        from teim_eve_tools.cli import _parser, run
 
         def order(id_, type_id, station, price, buy):
             return dict(order_id=id_, type_id=type_id, location_id=station, price=str(price),
@@ -538,14 +545,15 @@ class CommandTests(unittest.TestCase):
             reference_ask = order(13, ident, 60003760, 9500, False)
             return [order(12, ident, 60003760, 9500, True), reference_ask] if ident == 9832 else [reference_ask]
 
-        with tempfile.TemporaryDirectory() as directory:
-            env = dict(XDG_CACHE_HOME=directory, XDG_DATA_HOME=directory, EVE_TOOLS_CONFIG_DIR=directory)
+        with TempDir() as temporary:
+            directory = temporary.path
+            env = storage_environment(directory)
             snapshot = str(Path(directory) / "snapshot.json")
             with (patch.dict(os.environ, env), patch.object(Market, "get", get),
                   patch.object(Market, "resolve", return_value={"coolant": 9832, "viral agent": 3775}),
-                  patch("sys.stdin", io.StringIO("Coolant\t3\nViral Agent\t2\n")),
-                  contextlib.redirect_stdout(io.StringIO()) as output,
-                  contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                  patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\nViral Agent\t2\n"))),
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                 args = _parser().parse_args(["market", "sell", "--public-only", "--explain", "--save-snapshot", snapshot])
                 self.assertEqual(run(args), 3)
                 self.assertRegex(output.getvalue(), r"^Coolant [\d.]+\n$")
@@ -568,8 +576,8 @@ class CommandTests(unittest.TestCase):
             missing_output = Path(directory) / "missing-dir" / "prices.txt"
             with (patch.dict(os.environ, env), patch.object(Market, "get", get),
                   patch.object(Market, "resolve", return_value={"coolant": 9832}),
-                  patch("sys.stdin", io.StringIO("Coolant\t3\n")),
-                  contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                  patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\n"))),
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                 args = _parser().parse_args(["market", "sell", "--public-only", "--output",
                                              str(missing_output), "--report", str(failed_report)])
                 self.assertEqual(run(args), 1)
@@ -583,9 +591,9 @@ class CommandTests(unittest.TestCase):
             floor_path.write_text('{"3775": {"buyback_net": "20000"}}', encoding="utf-8")
             with (patch.dict(os.environ, env), patch.object(Market, "get", get),
                   patch.object(Market, "resolve", return_value={"coolant": 9832, "viral agent": 3775}),
-                  patch("sys.stdin", io.StringIO("Coolant\t3\nViral Agent\t2\n")),
-                  contextlib.redirect_stdout(io.StringIO()) as output,
-                  contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                  patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\nViral Agent\t2\n"))),
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                 args = _parser().parse_args(["market", "sell", "--public-only", "--explain", "--floor-file", str(floor_path)])
                 self.assertEqual(run(args), 2)
                 self.assertEqual(output.getvalue(), "")
@@ -602,9 +610,9 @@ class CommandTests(unittest.TestCase):
             report_path = Path(directory) / "jita-fallback.json"
             with (patch.dict(os.environ, env), patch.object(Market, "get", get),
                   patch.object(Market, "resolve", return_value={"coolant": 9832, "viral agent": 3775}),
-                  patch("sys.stdin", io.StringIO("Coolant\t3\nViral Agent\t2\n")),
-                  contextlib.redirect_stdout(io.StringIO()) as output,
-                  contextlib.redirect_stderr(io.StringIO()) as diagnostics):
+                  patch("sys.stdin", self.enterContext(io.StringIO("Coolant\t3\nViral Agent\t2\n"))),
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO())) as diagnostics):
                 args = _parser().parse_args(["market", "sell", "--public-only", "--explain",
                                              "--allow-partial", "--config", str(config_path),
                                              "--report", str(report_path)])
@@ -623,7 +631,8 @@ class CommandTests(unittest.TestCase):
                                  (D(listing["net"]) - D("25650")) / D("25650") * 100)
 
             with (patch.dict(os.environ, env), patch.object(Market, "get", side_effect=AssertionError("network")),
-                  contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO())):
+                  contextlib.redirect_stdout(self.enterContext(io.StringIO())) as output,
+                  contextlib.redirect_stderr(self.enterContext(io.StringIO()))):
                 args = _parser().parse_args(["market", "sell", "--snapshot", snapshot, "--format", "json"])
                 self.assertEqual(run(args), 3)
                 data = json.loads(output.getvalue())
@@ -639,9 +648,9 @@ class AccountSelectionTests(unittest.TestCase):
     def test_profile_queries_only_trading_alt_and_its_corporation(self):
         from unittest.mock import Mock, patch
 
-        from eve_tools.cli import _parser
-        from eve_tools.multisell.command import settings_for
-        from eve_tools.multisell.tracking import Ownership
+        from teim_eve_tools.cli import _parser
+        from teim_eve_tools.market.sell import settings_for
+        from teim_eve_tools.market.tracking import Ownership
 
         with patch.object(Path, "exists", return_value=True), patch.object(
             Path, "read_text", return_value='[profiles.trade]\ncharacters = ["Trading Alt"]\n'
@@ -651,8 +660,8 @@ class AccountSelectionTests(unittest.TestCase):
         market.get.side_effect = [{"corporation_id": 25}, [], []]
         tokens = dict(character_id=2, access_token="alt-token",
                       scope="esi-markets.read_character_orders.v1 esi-markets.read_corporation_orders.v1")
-        with patch("eve_tools.multisell.tracking.load_tokens", return_value=tokens) as load, patch(
-            "eve_tools.multisell.tracking.valid_access", return_value=tokens
+        with patch("teim_eve_tools.market.tracking.load_tokens", return_value=tokens) as load, patch(
+            "teim_eve_tools.market.tracking.valid_access", return_value=tokens
         ):
             owned = Ownership(market, settings["characters"]).active()
         load.assert_called_once_with("Trading Alt")
@@ -663,7 +672,7 @@ class AccountSelectionTests(unittest.TestCase):
     def test_shared_corporation_uses_second_character_if_first_is_denied(self):
         from unittest.mock import Mock, patch
 
-        from eve_tools.multisell.tracking import Ownership
+        from teim_eve_tools.market.tracking import Ownership
 
         def token(ident):
             return dict(character_id=ident, access_token=str(ident),
@@ -679,8 +688,8 @@ class AccountSelectionTests(unittest.TestCase):
             return {"corporation_id": 25}
 
         market.get.side_effect = request
-        with patch("eve_tools.multisell.tracking.load_tokens", side_effect=token), patch(
-            "eve_tools.multisell.tracking.valid_access", side_effect=token
+        with patch("teim_eve_tools.market.tracking.load_tokens", side_effect=token), patch(
+            "teim_eve_tools.market.tracking.valid_access", side_effect=token
         ):
             ownership = Ownership(market, [1, 2, 1])
             owned = ownership.active()
@@ -691,11 +700,11 @@ class AccountSelectionTests(unittest.TestCase):
 
 class SellingProfileTests(unittest.TestCase):
     def settings(self, config, *args):
-        import tempfile
-        from eve_tools.cli import _parser
-        from eve_tools.multisell.command import settings_for
+        from teim_eve_tools.cli import _parser
+        from teim_eve_tools.market.sell import settings_for
 
-        with tempfile.TemporaryDirectory() as directory:
+        with TempDir() as temporary:
+            directory = temporary.path
             path = Path(directory) / "multisell.toml"
             path.write_text(config, encoding="utf-8")
             return settings_for(_parser().parse_args(["market", "sell", "--config", str(path), *args]))

@@ -1,0 +1,56 @@
+name: Test
+
+on: [pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Python and uvbox (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: --linux
+          - runner: windows-latest
+            target: --windows
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.15"
+      - name: Test the installed wheel
+        shell: bash
+        run: |
+          python -m pip install "tox>=4.22" build
+          python -m tox
+      - uses: actions/checkout@v6
+        with:
+          repository: AmadeusITGroup/uvbox
+          ref: df0fbe1ee96178fbb27503d35fbc020029756a24
+          path: uvbox-source
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: |
+            uvbox-source/box/go.sum
+            uvbox-source/boxer/go.sum
+      - name: Build uvbox
+        shell: bash
+        working-directory: uvbox-source/boxer
+        run: |
+          go generate
+          go build -o ../uvbox.exe
+      - name: Build and verify the native launcher
+        shell: bash
+        run: |
+          python -m build --wheel --outdir dist/wheel
+          ./uvbox-source/uvbox.exe wheel ${{ matrix.target }} --amd --no-banner --output dist/launcher dist/wheel/*.whl
+          python scripts/check_launcher.py dist/launcher/*

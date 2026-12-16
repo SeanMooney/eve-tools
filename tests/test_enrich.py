@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from eve_tools.enrich import build_summary, enrich_document
-from eve_tools.migrations import CURRENT_SCHEMA_VERSION, migrate_document
+from teim_eve_tools.enrich import build_summary, enrich_document
+from teim_eve_tools.migrations import CURRENT_SCHEMA_VERSION, migrate_document
 
 
 class FakeResolver:

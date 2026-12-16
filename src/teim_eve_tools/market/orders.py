@@ -4,18 +4,18 @@ import sqlite3
 import sys
 import time
 from collections import Counter
-from contextlib import closing
 from decimal import Decimal as D, DecimalException
 from pathlib import Path
 
 from ..errors import EveToolsError
-from .command import (
+from ..paths import cache_dir
+from .data import HUBS, Market, database, market_key
+from .pricing import executable
+from .sell import (
     bids, display, dst_trips, evaluate_items, fetch_orders, item_volume, json_text, net_lift_pct,
     route_hauling_cost,
     settings_for, table_text, visible, write_output,
 )
-from .market import HUBS, Market, database, market_key
-from .pricing import executable
 from .tracking import Ownership, epoch
 
 
@@ -420,7 +420,7 @@ def main(args):
             warnings.append("RELIST_DISCOUNT_UNKNOWN fees assume no discount. Set --relist-discount for your character.")
         if check:
             warnings.append("STATION_ONLY_BUYS Jita proceeds use station-local bids after tax.")
-        with closing(database("CACHE", "esi.sqlite3")) as db:
+        with database(cache_dir(), "esi.sqlite3") as db:
             market = Market(db)
             ownership = Ownership(market, settings["characters"])
             identity_sources = market.sources.copy()

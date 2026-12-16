@@ -1,6 +1,6 @@
 # Architecture and implementation
 
-eve-tools runs on demand as a Python 3.11+ CLI with standard-library runtime dependencies. [pyproject.toml](../pyproject.toml) registers `eve_tools.cli.main` as the entry point.
+The `teim-eve-tools` distribution uses the `teim_eve_tools` Python namespace and requires Python 3.15 or newer. The `eve-tools` command calls `teim_eve_tools.cli.main`. [Packaging configuration](../pyproject.toml)
 
 ```mermaid
 flowchart LR
@@ -20,19 +20,20 @@ flowchart LR
 
 | Area | Modules |
 |---|---|
-| CLI | [cli.py](../src/eve_tools/cli.py) builds the parser and dispatches to handlers. |
-| Authentication | [auth.py](../src/eve_tools/auth.py) handles PKCE and token exchange. [config.py](../src/eve_tools/config.py) resolves directories and stores character logins. |
-| Assets | [assets.py](../src/eve_tools/assets.py) reads asset pages. [enrich.py](../src/eve_tools/enrich.py) resolves names, locations, and price context. [migrations.py](../src/eve_tools/migrations.py) upgrades saved exports. |
-| Transport and caching | [http.py](../src/eve_tools/http.py) handles HTTP and JSON. [market.py](../src/eve_tools/multisell/market.py) adds market request keys, expiry, revalidation, and pagination. |
-| New listings | [command.py](../src/eve_tools/multisell/command.py) assembles market inputs and writes the result. [pricing.py](../src/eve_tools/multisell/pricing.py) selects v2 price candidates. |
-| Orders and refresh | [orders.py](../src/eve_tools/multisell/orders.py) lists and evaluates active orders. [refresh.py](../src/eve_tools/multisell/refresh.py) selects resources to revalidate. |
-| Ownership and tracking | [tracking.py](../src/eve_tools/multisell/tracking.py) resolves personal and corporate ownership, records runs, and reconciles order and wallet observations. |
+| CLI | [cli.py](../src/teim_eve_tools/cli.py) builds the parser and dispatches to handlers. |
+| Authentication | [auth.py](../src/teim_eve_tools/auth.py) handles PKCE and token exchange. [config.py](../src/teim_eve_tools/config.py) stores character logins. |
+| Storage locations | [paths.py](../src/teim_eve_tools/paths.py) selects configuration, state, and cache directories for each platform. |
+| Assets | [assets.py](../src/teim_eve_tools/assets.py) reads asset pages. [enrich.py](../src/teim_eve_tools/enrich.py) resolves names, locations, and price context. [migrations.py](../src/teim_eve_tools/migrations.py) upgrades saved exports. |
+| Transport and caching | [http.py](../src/teim_eve_tools/http.py) handles HTTP and JSON. [data.py](../src/teim_eve_tools/market/data.py) adds market request keys, expiry, revalidation, and pagination. |
+| New listings | [sell.py](../src/teim_eve_tools/market/sell.py) assembles market inputs and writes the result. [pricing.py](../src/teim_eve_tools/market/pricing.py) selects v2 price candidates. |
+| Orders and refresh | [orders.py](../src/teim_eve_tools/market/orders.py) lists and evaluates active orders. [refresh.py](../src/teim_eve_tools/market/refresh.py) selects resources to revalidate. |
+| Ownership and tracking | [tracking.py](../src/teim_eve_tools/market/tracking.py) resolves personal and corporate ownership, records runs, and reconciles order and wallet observations. |
 
-The market handlers still live in the `multisell` package. `command.py` contains shared settings, freight, order normalization, and output helpers. The numerical pricing functions take prepared data and can run without ESI or the CLI.
+`market.sell` contains shared settings, freight, order normalization, and output helpers. The pricing functions take prepared data and can run without ESI or the CLI.
 
 ## Authentication and ownership
 
-The browser login uses a loopback callback, PKCE verifier, and state check. The token registry stores logins by character with an explicit default. It also reads the previous single-character file. A lock serializes token updates and refreshes. The registry replaces the token file atomically.
+The browser login uses a loopback callback, PKCE verifier, and state check. The token registry stores logins by character with an explicit default. A `fasteners` lock on `tokens.lock` serializes reads and updates. A refresh checks expiry inside the lock and holds it through the EVE exchange and atomic replacement of `tokens.json`.
 
 `Ownership` reads each selected character's orders and one feed per selected corporation. If it receives an authorization error for a shared corporation, it can try another selected member. The sell workflow matches known orders by ID before excluding them from public competition. On incomplete ownership, it warns and uses the public book. Existing-order checks withhold sell advice when required ownership data is incomplete.
 
@@ -50,7 +51,7 @@ Freshness checks follow the data each order uses. An expired local book or histo
 
 | Store | Data and lifecycle |
 |---|---|
-| `tokens.json` | Saved grants and default character. The configuration directory holds the registry under owner-only file permissions. |
+| `tokens.json` | Saved grants and default character in the private state directory. |
 | `metadata-cache.json` | Asset enrichment metadata with per-entry lifetimes. Private lookups use character-specific keys. |
 | `esi.sqlite3` | Market responses keyed by endpoint, parameters, API compatibility date, and credential partition. |
 | `history.sqlite3` | Runs, recommendations, order and wallet observations, and attributions. History cleanup uses a rolling 90-day cutoff and runs separately from cache eviction. |
